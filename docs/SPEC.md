@@ -140,6 +140,12 @@ pub fn run_batch_windows(candles: &Candles, strategies: &[Strategy], windows: &[
 pub fn run_detail_window(candles: &Candles, strategy: &Strategy, window: Range<usize>, config: &Config)
     -> Result<Detail, Error>;
 
+// The Detail of run_detail_window for each strategy and window, with the shared indicators, the checks and the
+// Control of run_batch_windows. `map` gets the index of the strategy and its details, one for each window in
+// order. It runs in parallel. Only its results stay in memory; they are in the order of the strategies.
+pub fn run_batch_details<T: Send>(candles: &Candles, strategies: &[Strategy], windows: &[Range<usize>],
+    config: &Config, control: &Control, map: impl Fn(usize, Vec<Detail>) -> T + Sync) -> Result<Vec<T>, Error>;
+
 // Optional column for the swap. An error if the length is not the number of candles or nights[0] is not 0.
 impl Candles { pub fn with_nights(self, nights: Vec<u8>) -> Result<Self, Error>; }
 

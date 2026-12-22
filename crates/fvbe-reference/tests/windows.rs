@@ -10,8 +10,9 @@ use common::{
     Coverage, Deviation, Rng, Scale, Size, CONFIGS, SET_NAMES,
 };
 use fvbe_engine::{
-    random, run_batch, run_batch_windows, run_detail, run_detail_window, Candles, Config, Control,
-    Detail, Level, Metrics, Op, Operand, PriceField, Rule, SideRules, Strategy,
+    random, run_batch, run_batch_details, run_batch_windows, run_detail, run_detail_window,
+    Candles, Config, Control, Detail, Level, Metrics, Op, Operand, PriceField, Rule, SideRules,
+    Strategy,
 };
 use std::ops::Range;
 
@@ -318,4 +319,57 @@ fn threads_and_memory_change_nothing() {
             assert_eq!(control.done(), strategies.len());
         }
     }
+}
+
+/// Every config, so also the swap. Small memory limits make many groups, and the index that `map`
+/// gets must still be the one of all the strategies.
+#[test]
+fn batch_details_are_the_single_details() {
+    let (mut trades, mut with_swap) = (0u64, 0u64);
+    for (i, name) in SET_NAMES.iter().enumerate() {
+        let c = &data_sets(name, Size::Full)[0].candles;
+        let mut rng = Rng::new(4_000 + i as u64);
+        let strategies = strategies_for(c, 60, 30, rng.next_u64());
+        let column = c.len() * size_of::<f64>();
+        for (config_name, config) in configs(c) {
+            let windows = random_windows(&mut rng, c.len(), 5);
+            let expected: Vec<Vec<Detail>> = strategies
+                .iter()
+                .map(|s| windows.iter().map(|w| detail(c, s, w, &config)).collect())
+                .collect();
+            for t in expected.iter().flatten().flat_map(|d| &d.trades) {
+                trades += 1;
+                with_swap += (t.swap != 0.0) as u64;
+            }
+            for (threads, columns) in [(1, 40), (3, 40), (3, 1_000_000), (8, 100)] {
+                let mut control = Control::default();
+                control.max_indicator_bytes = columns * column;
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("a thread pool");
+                let result = pool
+                    .install(|| {
+                        let keep = |index, details| (index, details);
+                        run_batch_details(c, &strategies, &windows, &config, &control, keep)
+                    })
+                    .expect("the batch runs");
+                assert_eq!(result.len(), strategies.len());
+                assert_eq!(control.done(), strategies.len());
+                for (k, (index, details)) in result.iter().enumerate() {
+                    let what = format!(
+                        "{name} {config_name}, {threads} threads, {columns} columns, {}",
+                        json(&strategies[k])
+                    );
+                    assert_eq!(*index, k, "{what}");
+                    assert_eq!(details.len(), windows.len(), "{what}");
+                    for (a, b) in details.iter().zip(&expected[k]) {
+                        assert_same(a, b, &what);
+                    }
+                }
+            }
+        }
+    }
+    println!("[batch details] {trades} trades, {with_swap} with a swap");
+    assert!(trades > 10_000 && with_swap > 1_000);
 }

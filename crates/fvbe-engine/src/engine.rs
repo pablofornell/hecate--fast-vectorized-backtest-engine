@@ -19,7 +19,7 @@ pub fn run_batch(
         std::slice::from_ref(&all),
         config,
         control,
-        |strategy, indicators| {
+        |_, strategy, indicators| {
             simulate(
                 candles,
                 all.clone(),
@@ -42,17 +42,14 @@ pub fn run_batch_windows(
     config: &Config,
     control: &Control,
 ) -> Result<Vec<Vec<Metrics>>, Error> {
-    if windows.is_empty() {
-        return Err(Error::Window("the list of windows is empty".into()));
-    }
-    windows.iter().try_for_each(|w| check_window(candles, w))?;
+    check_windows(candles, windows)?;
     batch(
         candles,
         strategies,
         windows,
         config,
         control,
-        |strategy, indicators| {
+        |_, strategy, indicators| {
             windows
                 .iter()
                 .map(|w| {
@@ -70,28 +67,60 @@ pub fn run_batch_windows(
     )
 }
 
-/// Calculates the indicators and calls `run` one time for each strategy.
+/// The same simulation as [`run_detail_window`] for each strategy and window, with the
+/// shared indicators of a batch. `map` gets the index of the strategy and its details, one
+/// for each window in order. It runs in parallel, and only its results stay in memory: the
+/// equity curves of many strategies are large. The results have the order of the strategies.
+pub fn run_batch_details<T: Send>(
+    candles: &Candles,
+    strategies: &[Strategy],
+    windows: &[Range<usize>],
+    config: &Config,
+    control: &Control,
+    map: impl Fn(usize, Vec<Detail>) -> T + Sync,
+) -> Result<Vec<T>, Error> {
+    check_windows(candles, windows)?;
+    batch(
+        candles,
+        strategies,
+        windows,
+        config,
+        control,
+        |i, strategy, indicators| {
+            let details = windows
+                .iter()
+                .map(|w| detail(candles, w.clone(), strategy, indicators, config))
+                .collect();
+            map(i, details)
+        },
+    )
+}
+
+/// Calculates the indicators and calls `run` one time for each strategy, with its index in
+/// `strategies`.
 fn batch<T: Send>(
     candles: &Candles,
     strategies: &[Strategy],
     windows: &[Range<usize>],
     config: &Config,
     control: &Control,
-    run: impl Fn(&Strategy, &Indicators) -> T + Sync,
+    run: impl Fn(usize, &Strategy, &Indicators) -> T + Sync,
 ) -> Result<Vec<T>, Error> {
     check_config(candles, windows, config)?;
     strategies.iter().try_for_each(Strategy::validate)?;
     let mut results = Vec::with_capacity(strategies.len());
     for range in groups(strategies, candles.len(), control.max_indicator_bytes)? {
+        let first = range.start;
         let group = &strategies[range];
         let indicators = Indicators::compute(candles, group, control)?;
         let group_results = group
             .par_iter()
-            .map(|strategy| {
+            .enumerate()
+            .map(|(i, strategy)| {
                 if control.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
-                let result = run(strategy, &indicators);
+                let result = run(first + i, strategy, &indicators);
                 control.finish_one();
                 Ok(result)
             })
@@ -128,6 +157,13 @@ fn check_config(candles: &Candles, windows: &[Range<usize>], config: &Config) ->
         }
     }
     Ok(())
+}
+
+fn check_windows(candles: &Candles, windows: &[Range<usize>]) -> Result<(), Error> {
+    if windows.is_empty() {
+        return Err(Error::Window("the list of windows is empty".into()));
+    }
+    windows.iter().try_for_each(|w| check_window(candles, w))
 }
 
 fn check_window(candles: &Candles, window: &Range<usize>) -> Result<(), Error> {
@@ -172,6 +208,17 @@ pub fn run_detail_window(
         Control::default().max_indicator_bytes,
     )?;
     let indicators = Indicators::compute(candles, strategies, &Control::default())?;
+    Ok(detail(candles, window, strategy, &indicators, config))
+}
+
+/// One simulation that keeps its trades and its equity curve.
+fn detail(
+    candles: &Candles,
+    window: Range<usize>,
+    strategy: &Strategy,
+    indicators: &Indicators,
+    config: &Config,
+) -> Detail {
     let mut record = Record {
         start: window.start,
         trades: Vec::new(),
@@ -179,13 +226,13 @@ pub fn run_detail_window(
         last: config.initial_capital,
     };
     let length = window.len();
-    let metrics = simulate(candles, window, strategy, &indicators, config, &mut record);
+    let metrics = simulate(candles, window, strategy, indicators, config, &mut record);
     record.equity.resize(length, record.last);
-    Ok(Detail {
+    Detail {
         metrics,
         trades: record.trades,
         equity: record.equity,
-    })
+    }
 }
 
 struct Record {

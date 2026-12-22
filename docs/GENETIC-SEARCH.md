@@ -26,11 +26,15 @@ run_detail(&candles, &strategy, &config) -> Result<Detail, Error>               
 run_batch_windows(&candles, &strategies, &windows, &config, &control)
     -> Result<Vec<Vec<Metrics>>, Error>                                            // [strategy][window]
 run_detail_window(&candles, &strategy, window, &config) -> Result<Detail, Error>
+run_batch_details(&candles, &strategies, &windows, &config, &control, map)
+    -> Result<Vec<T>, Error>                          // map(strategy index, one Detail per window) -> T
 ```
 
 Use `run_batch` or `run_batch_windows` for fitness: they compute each distinct indicator once and share it, so periods taken
-from a short fixed list are much faster than free integers. Use `run_detail` for the few candidates
-that need trades or a return series. One invalid strategy fails the whole batch, so call
+from a short fixed list are much faster than free integers. Use `run_detail` for one candidate
+that needs trades or a return series. For many candidates, use `run_batch_details`: it also shares the
+indicators. Its `map` must make each equity curve small, for example a daily series, because the curves of
+many strategies do not fit in memory. One invalid strategy fails the whole batch, so call
 `Strategy::validate` on each child first.
 
 ## Genome

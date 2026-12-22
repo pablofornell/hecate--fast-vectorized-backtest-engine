@@ -895,6 +895,71 @@ fn windows_keep_their_order_and_can_overlap() {
     assert_eq!(cancelled.done(), 0);
 }
 
+/// `run_batch_details` gives the same errors as `run_batch_windows`, and then never calls `map`.
+#[test]
+#[allow(clippy::reversed_empty_ranges, clippy::single_range_in_vec_init)]
+fn batch_details_checks_its_input() {
+    let c = wave(100);
+    let good = many();
+    let mut invalid = many();
+    invalid[1].long = None;
+    invalid[1].short = None;
+    let no_nights = Config {
+        swap_long: -0.1,
+        ..FREE
+    };
+    let wide = Config {
+        spread: 1e6,
+        ..FREE
+    };
+    let small = || {
+        let mut control = Control::default();
+        control.max_indicator_bytes = 8;
+        control
+    };
+    let cancelled = || {
+        let control = Control::default();
+        control.cancel();
+        control
+    };
+    let normal = Control::default;
+    let check =
+        |s: &[Strategy], w: &[Range<usize>], config: &Config, control: &dyn Fn() -> Control| {
+            let expected = run_batch_windows(&c, s, w, config, &control()).expect_err("an error");
+            let result = run_batch_details(&c, s, w, config, &control(), |_, _| panic!("map runs"));
+            let result: Result<Vec<()>, Error> = result;
+            assert_eq!(result, Err(expected.clone()));
+            expected
+        };
+    for bad in [3..3, 3..4, 5..2, 90..101, 100..102, 0..usize::MAX] {
+        let e = check(&good, &[0..100, bad], &FREE, &normal);
+        assert!(matches!(e, Error::Window(_)), "{e:?}");
+    }
+    let e = check(&good, &[], &FREE, &normal);
+    assert!(matches!(e, Error::Window(_)), "{e:?}");
+    for config in [no_nights, wide] {
+        let e = check(&good, &[0..100], &config, &normal);
+        assert!(matches!(e, Error::Config(_)), "{e:?}");
+    }
+    check(&invalid, &[0..100], &FREE, &normal);
+    let e = check(&good, &[0..100], &FREE, &small);
+    assert!(matches!(e, Error::Memory { .. }), "{e:?}");
+    let e = check(&good, &[0..100], &FREE, &cancelled);
+    assert_eq!(e, Error::Cancelled);
+    let none = run_batch_details(&c, &[], &[0..100], &FREE, &normal(), |i, _| i);
+    assert_eq!(none, Ok(vec![]));
+}
+
+#[test]
+#[allow(clippy::single_range_in_vec_init)]
+fn cancel_batch_details_from_map() {
+    let (c, control) = (wave(100), Control::default());
+    let result = run_batch_details(&c, &many(), &[0..100], &FREE, &control, |_, _| {
+        control.cancel()
+    });
+    assert_eq!(result, Err(Error::Cancelled));
+}
+
 #[test]
 #[allow(clippy::reversed_empty_ranges, clippy::single_range_in_vec_init)]
 fn invalid_windows() {

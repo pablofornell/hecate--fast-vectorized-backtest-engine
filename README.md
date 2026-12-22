@@ -131,7 +131,8 @@ The desktop app has no fields for the spread, the commission and the swap.
 
 ```rust
 use fvbe_engine::{
-    data, random, run_batch, run_batch_windows, run_detail, run_detail_window, Config, Control,
+    data, random, run_batch, run_batch_details, run_batch_windows, run_detail, run_detail_window,
+    Config, Control,
 };
 
 let candles = data::synthetic(100_000, 1);
@@ -146,6 +147,12 @@ let detail = run_detail(&candles, &strategies[0], &config)?;        // trades an
 let windows = [0..50_000, 50_000..100_000];
 let by_window = run_batch_windows(&candles, &strategies, &windows, &config, &control)?;
 let second = run_detail_window(&candles, &strategies[0], 50_000..100_000, &config)?;
+
+// Trades and equity of many strategies, much faster than run_detail_window in a loop. The curves are
+// large: keep only what you need from them. Here: the last equity of each window.
+let last = run_batch_details(&candles, &strategies, &windows, &config, &control, |_index, details| {
+    details.iter().map(|d| d.equity[d.equity.len() - 1]).collect::<Vec<_>>()
+})?;
 # Ok::<(), fvbe_engine::Error>(())
 ```
 
