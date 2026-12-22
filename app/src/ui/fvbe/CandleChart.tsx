@@ -7,7 +7,7 @@
 import { createEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js';
 import type { IPriceLine } from 'lightweight-charts';
 import type { Trade } from '../../api/types';
-import { count, plural } from '../../lib/format';
+import { count, plural, price } from '../../lib/format';
 import type { CandleWindow } from '../../state/candles';
 import { keyMove, type PriceLink } from '../charts/link';
 import { Chart, type Series } from '../charts/lwc';
@@ -23,11 +23,19 @@ export interface CandleChartProps {
   selected?: number;
   /** Counts the requests to show the selected trade, so the same trade can be shown again. */
   showToken?: number;
+  /** A candle to show first in a new window, in place of the selected trade. */
+  centre?: number;
   onSelect: (trade: number) => void;
-  /** Asks for another window of candles around a candle (data sets above 200,000 candles). */
+  /**
+   * Earlier and Later ask for the window around a candle (data sets above 200,000 candles). The chart
+   * never asks for the window of the selected trade: the host does that when the user selects one, so
+   * a new window stays on the screen.
+   */
   onWindow?: (center: number) => void;
   link?: PriceLink;
   hasVolume: boolean;
+  /** Decimals of the prices on the axis. */
+  priceDecimals: number;
 }
 
 interface Handle {
@@ -66,6 +74,9 @@ export function CandleChart(props: CandleChartProps) {
     const chart = Chart.create(host, theme.chartOptions());
     if (!chart) return;
     const candles = chart.addSeries('Candlestick', theme.candleOptions(), 0);
+    // Not the format `price` of the library: its text is wrong when 10 ** -decimals is not exact.
+    const decimals = props.priceDecimals;
+    candles.setPriceFormat(10 ** -decimals, (v) => price(v, decimals));
     const volume = chart.addSeries('Histogram', theme.volumeOptions(), 0);
     volume.applyPriceScaleOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
     candles.applyPriceScaleOptions({ scaleMargins: { top: 0.08, bottom: props.hasVolume ? 0.2 : 0.06 } });
@@ -94,7 +105,7 @@ export function CandleChart(props: CandleChartProps) {
       setPlotH(h.chart.plotSize()[1]);
       if (fitPending && h.secs.length > 0 && h.chart.fitDefault(h.secs.length)) {
         fitPending = false;
-        showSelected();
+        showStart();
       }
     });
     setCreated(true);
@@ -120,21 +131,30 @@ export function CandleChart(props: CandleChartProps) {
       h.candles.setData(bars);
       h.volume.setData(props.hasVolume ? volumeData(w, secs, theme) : []);
       h.chart.followPlot(secs.length);
-      if (!showSelected() && !h.chart.fitDefault(secs.length)) fitPending = true;
+      if (!showStart() && !h.chart.fitDefault(secs.length)) fitPending = true;
     }),
   );
 
-  /** Centres the view on the selected trade, with room around it. Returns `false` when there is none. */
+  /** The first view of a window: the candle that the user asked for, else the selected trade. */
+  function showStart(): boolean {
+    const centre = untrack(() => props.centre);
+    const at = centre === undefined ? -1 : centre - from();
+    if (!h || at < 0 || at >= h.secs.length) return showSelected();
+    h.chart.setVisibleLogicalRange(at - 100, at + 100);
+    return true;
+  }
+
+  /**
+   * Centres the view on the selected trade, or on its part in this window, with room around it.
+   * Returns `false` when there is none.
+   */
   function showSelected(): boolean {
     const i = untrack(() => props.selected);
     const t = i === undefined ? undefined : props.trades[i];
     if (!h || !t) return false;
-    const a = t.entry_index - from();
-    const b = t.exit_index - from();
-    if (a < 0 || b >= h.secs.length) {
-      props.onWindow?.(Math.round((t.entry_index + t.exit_index) / 2));
-      return false;
-    }
+    const a = Math.max(t.entry_index - from(), 0);
+    const b = Math.min(t.exit_index - from(), h.secs.length - 1);
+    if (a > b) return false;
     const span = Math.max(b - a + 1, 1);
     const width = Math.max(span * 4, 90);
     const centre = (a + b) / 2;
@@ -211,22 +231,30 @@ export function CandleChart(props: CandleChartProps) {
   );
 
   if (link) {
-    // A click on the equity chart shows that time here.
-    createEffect(() => {
-      const focus = link.focus();
-      if (!focus || !h) return;
-      const at = h.axis.nearestIndex(focus[0]);
-      const r = h.chart.visibleLogicalRange();
-      const width = r ? Math.max(r[1] - r[0], 30) : 200;
-      if (at !== undefined) {
-        const range = h.axis.centredRange(h.axis.timeAt(at)!, width);
-        if (range) h.chart.setVisibleLogicalRange(range[0], range[1]);
-      }
-    });
+    // A click on the equity chart shows that time here. A new chart ignores the click of before
+    // (`defer`): `centre` gives its first view.
+    createEffect(
+      on(
+        link.focus,
+        (focus) => {
+          if (!focus || !h) return;
+          const at = h.axis.nearestIndex(focus[0]);
+          const r = h.chart.visibleLogicalRange();
+          const width = r ? Math.max(r[1] - r[0], 30) : 200;
+          if (at !== undefined) {
+            const range = h.axis.centredRange(h.axis.timeAt(at)!, width);
+            if (range) h.chart.setVisibleLogicalRange(range[0], range[1]);
+          }
+        },
+        { defer: true },
+      ),
+    );
     createEffect(() => {
       const time = link.fromEquity();
       if (!created() || !h) return;
-      const at = time === undefined ? undefined : h.axis.nearestIndex(time);
+      // A time outside the window has no candle here: the nearest one would be a wrong place.
+      const inside = time !== undefined && time >= h.secs[0] && time <= h.secs[h.secs.length - 1];
+      const at = inside ? h.axis.nearestIndex(time) : undefined;
       const secs = at === undefined ? undefined : h.axis.timeAt(at);
       if (secs !== undefined && at !== undefined) h.chart.setCrosshair(h.candles, secs, props.window.slice.close[at]);
       else h.chart.clearCrosshair();

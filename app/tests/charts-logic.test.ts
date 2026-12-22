@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MetricStats, ResultRow, Trade } from '../src/api/types';
 import { bars, domain, roundStep, roundTo, valueAt, xAt } from '../src/ui/fvbe/filterGeometry';
-import { paretoFront, PointGrid, points, robustRange } from '../src/ui/fvbe/scatter';
+import { boxBounds, paretoFront, PointGrid, points, robustRange } from '../src/ui/fvbe/scatter';
 import { chartSeconds, tradeMarkers, tradesInView } from '../src/ui/fvbe/tradeMarkers';
 
 const stat = (min: number, max: number, bins: number[]): MetricStats => ({ key: 'sharpe', min, max, missing: 0, bins });
@@ -56,6 +56,17 @@ describe('strategy map', () => {
     expect(robustRange(Float64Array.from([...base, 10_000]))[1]).toBeLessThan(200);
     expect(robustRange(Float64Array.from([...base, 150]))[1]).toBeGreaterThan(150);
   });
+  it('makes bounds that keep every point of a box', () => {
+    expect(boxBounds(1.23456, 9.87654, false, false)).toEqual({ min: 1.234, max: 9.877 });
+    expect(boxBounds(-1.23456, -0.00123456, false, false)).toEqual({ min: -1.235, max: -0.001234 });
+    expect(boxBounds(0, 12_345.6, false, false)).toEqual({ min: 0, max: 12_350 });
+    // A side at the edge of the plot is open: the points on the edge are beyond the axis.
+    expect(boxBounds(0.5, 32.14, false, true)).toEqual({ min: 0.5, max: undefined });
+    expect(boxBounds(0.5, 32.14, true, false)).toEqual({ min: undefined, max: 32.14 });
+    // The filter of the axis stays on an open side: a box never brings strategies back.
+    expect(boxBounds(0.9, 2.37, true, false, { min: 1 })).toEqual({ min: 1, max: 2.37 });
+    expect(boxBounds(0.05, 0.21, false, true, { max: 0.2 })).toEqual({ min: 0.05, max: 0.2 });
+  });
   it('finds the nearest point', () => {
     const grid = new PointGrid(Float32Array.from([10, 50, 52]), Float32Array.from([10, 50, 50]));
     expect(grid.nearest(51.5, 50)).toBe(2);
@@ -73,6 +84,9 @@ const t = (entry: number, exit: number, side: 'long' | 'short' = 'long', profit 
   fees: 0,
   profit,
   exit_reason: 'signal',
+  entry_time: entry * 60_000,
+  exit_time: exit * 60_000,
+  gap_exit: false,
 });
 
 describe('trade markers', () => {

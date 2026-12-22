@@ -101,7 +101,12 @@ const INDICATOR_NAMES: Record<string, string> = {
 /** The order of the parameters in the text, as in the engine. */
 const PARAM_ORDER = ['period', 'fast', 'slow', 'signal', 'mult'];
 
-const plain = (v: number) => (Number.isInteger(v) ? String(v) : num(v, Math.min(4, String(v).split('.')[1]?.length ?? 2)));
+/** A number with its own digits, at most about 8 of them: a small value must not show as zero. */
+function plain(v: number): string {
+  if (Number.isInteger(v)) return String(v);
+  const decimals = Math.min(100, Math.max(4, 7 - Math.floor(Math.log10(Math.abs(v)))));
+  return num(v, decimals).replace(/\.?0+$/, '');
+}
 
 export function operandText(o: Operand): string {
   switch (o.kind) {

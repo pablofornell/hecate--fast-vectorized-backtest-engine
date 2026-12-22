@@ -27,6 +27,12 @@ async function call<K extends keyof Commands>(name: K, args: Commands[K]['args']
 export const loadData = (path: string) => call('load_data', { path });
 export const generateData = (candles: number, seed: number) => call('generate_data', { candles, seed });
 export const getCandles = (from: number, to: number) => call('get_candles', { from, to });
+/**
+ * The times from raw bytes. Tauri gives an `ArrayBuffer`, but a plain array of the bytes when its
+ * `ipc:` protocol does not work and it uses messages.
+ */
+export const timesFrom = (raw: ArrayBuffer | number[]): Float64Array => new Float64Array(Array.isArray(raw) ? new Uint8Array(raw).buffer : raw);
+export const getTimes = async () => timesFrom(await call('get_times', {}));
 export const generateStrategies = (count: number, seed: number) => call('generate_strategies', { count, seed });
 export const loadStrategies = (path: string) => call('load_strategies', { path });
 export const saveStrategies = (path: string, ids: number[] | null) => call('save_strategies', { path, ids });

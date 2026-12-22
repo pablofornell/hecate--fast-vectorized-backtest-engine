@@ -2,11 +2,22 @@
 import type { Config } from '../api/types';
 import { check, type NumberRule } from '../ui/lib/numeric';
 
-/** Removes the separators that people type: `100,000`, `100 000`, `100_000`. */
-export const cleanNumber = (text: string): string => text.replace(/[,_\s]/g, '');
+/** Commas between groups of three digits. `0,500` is not one: nobody writes 500 like that. */
+const THOUSANDS = /^[+\-\u2212]?[1-9]\d{0,2}(,\d{3})+(\.\d*)?$/;
+
+/**
+ * Removes the separators that people type: `100,000`, `100 000`, `100_000`. Any other comma stays, so
+ * the text is not a number: `2,5` must never become 25.
+ */
+export function cleanNumber(text: string): string {
+  const t = text.replace(/[_\s]/g, '');
+  return THOUSANDS.test(t) ? t.replaceAll(',', '') : t;
+}
 
 export function checkNumber(text: string, rule: NumberRule): { ok: true; value: number } | { ok: false; error: string } {
-  return check(cleanNumber(text), rule);
+  const t = cleanNumber(text);
+  if (t.includes(',')) return { ok: false, error: 'Use a point for decimals: 2.5. A comma only separates thousands: 10,000.' };
+  return check(t, rule);
 }
 
 export const errorOf = (text: string, rule: NumberRule): string | undefined => {

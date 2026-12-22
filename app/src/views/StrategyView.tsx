@@ -4,14 +4,14 @@
  */
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from 'solid-js';
 import type { DataInfo, StrategyDetail, Trade } from '../api/types';
-import { candleTime, count, num, pct, plural, price, signed, signedPct, span } from '../lib/format';
+import { candleTime, count, interval, num, pct, plural, price, signed, signedPct, span } from '../lib/format';
 import { FEW_TRADES, metricText, metricTone } from '../lib/metrics';
 import { prettyJson } from '../lib/rules';
-import { candleMs, equitySeries, exactTimes, type TimeSource } from '../lib/series';
+import { candleAt, equitySeries } from '../lib/series';
 import { drawdownEpisodes, staysPositive } from '../lib/equity';
-import { EXIT_REASONS, profitBins, REASON_HELP, REASON_TEXT, sortTrades, tradeReturn, tradeStats, tradeText, type TradeSortKey } from '../lib/trades';
+import { EXIT_REASONS, heldBars, profitBins, REASON_HELP, REASON_TEXT, sortTrades, tradeReturn, tradeStats, tradeText, type TradeSortKey } from '../lib/trades';
 import * as app from '../state/app';
-import { candleWindow, ensureCandles } from '../state/candles';
+import { candleTimes, candleWindow, ensureCandles } from '../state/candles';
 import { hint } from '../state/keys';
 import { valueOf } from '../state/load';
 import { matchedCount } from '../state/results';
@@ -156,14 +156,30 @@ function Loaded(props: { detail: StrategyDetail }) {
   const link = new PriceLink();
   const view = new EquityView({ marks: true });
 
-  // Candles around the first trade.
-  createEffect(on(app.dataKey, (key) => void ensureCandles(key, info.candles, d.trades[0] ? d.trades[0].entry_index : 0)));
+  /** Loads the candles of a trade, from its entry to its exit. */
+  const loadTrade = (i: number | undefined) => {
+    const t = i === undefined ? undefined : d.trades[i];
+    void ensureCandles(app.dataKey(), info.candles, t?.entry_index ?? 0, t?.exit_index);
+  };
+  // Before the first draw, not in an effect: else the charts draw the old window first, for nothing.
+  untrack(() => loadTrade(0));
   const win = () => valueOf(candleWindow());
-  const times = createMemo((): TimeSource | undefined => {
-    const w = win();
-    return w ? { from: w.from, times: w.slice.time, firstTime: info.firstTime, intervalMs: info.intervalMs } : undefined;
-  });
-  const choose = (i: number | undefined) => {
+  const times = createMemo(() => valueOf(candleTimes(info.candles)));
+  /** The candle of the last click on the equity chart, until the user goes to another place. */
+  const [clicked, setClicked] = createSignal<number>();
+  createEffect(
+    on(link.focus, (focus) => {
+      const all = times();
+      if (!focus || !all) return;
+      // The equity chart has whole seconds.
+      const candle = candleAt(all, focus[0] * 1000 + 999);
+      setClicked(candle);
+      void ensureCandles(app.dataKey(), info.candles, candle);
+    }),
+  );
+  const choose = (i: number) => {
+    setClicked(undefined);
+    loadTrade(i);
     setSelected(i);
     setShowToken((n) => n + 1);
   };
@@ -209,7 +225,7 @@ function Loaded(props: { detail: StrategyDetail }) {
             minSecond={140}
             class="h-full"
             first={
-              <ChartFrame title="Price and trades" sub={`${interval(info)} candles`}>
+              <ChartFrame title="Price and trades" sub={`${interval(info.intervalMs)} candles`}>
                 <Switch>
                   <Match when={candleWindow().status === 'error'}>
                     <div class="p-3">
@@ -224,12 +240,17 @@ function Loaded(props: { detail: StrategyDetail }) {
                         selected={selected()}
                         showToken={showToken()}
                         onSelect={(i) => {
-                          setSelected(i);
+                          choose(i);
                           setTab('trades');
                         }}
-                        onWindow={(c) => void ensureCandles(app.dataKey(), info.candles, c)}
+                        centre={clicked()}
+                        onWindow={(c) => {
+                          setClicked(undefined);
+                          void ensureCandles(app.dataKey(), info.candles, c);
+                        }}
                         link={link}
                         hasVolume={!!info.volumeColumn}
+                        priceDecimals={info.priceDecimals}
                       />
                     )}
                   </Match>
@@ -242,16 +263,21 @@ function Loaded(props: { detail: StrategyDetail }) {
             second={
               <ChartFrame
                 title="Equity and drawdown"
-                sub={times() && !exactTimes(times()!, info.candles) ? 'times outside the loaded candles are estimated' : `from ${num(capital, 0)} capital`}
+                sub={`from ${num(capital, 0)} capital`}
                 actions={
                   <Button small variant="ghost" onClick={() => view.fitAll()} title="Show the whole run">
                     Fit
                   </Button>
                 }
               >
-                <Show when={times()} fallback={<div class="skeleton absolute inset-2" />}>
-                  {(t) => <Equity detail={d} times={t()} capital={capital} view={view} link={link} />}
-                </Show>
+                <Switch fallback={<div class="skeleton absolute inset-2" />}>
+                  <Match when={times()}>{(t) => <Equity detail={d} times={t()} capital={capital} view={view} link={link} />}</Match>
+                  <Match when={candleTimes(info.candles).status === 'error'}>
+                    <div class="p-3">
+                      <ErrorBox code="The candle times did not load." message={(candleTimes(info.candles) as { message: string }).message} />
+                    </div>
+                  </Match>
+                </Switch>
               </ChartFrame>
             }
           />
@@ -274,7 +300,7 @@ function Loaded(props: { detail: StrategyDetail }) {
             <div class="min-h-0 flex-1" id={`strategy-tabs-panel-${tab()}`} role="tabpanel">
               <Switch>
                 <Match when={tab() === 'trades'}>
-                  <TradeList trades={d.trades} times={times()} info={info} selected={selected()} onSelect={choose} />
+                  <TradeList trades={d.trades} info={info} selected={selected()} onSelect={choose} />
                 </Match>
                 <Match when={tab() === 'rules'}>
                   <RulesTab detail={d} />
@@ -296,11 +322,6 @@ function Loaded(props: { detail: StrategyDetail }) {
     </div>
   );
 }
-
-const interval = (info: DataInfo) => {
-  const m = info.intervalMs / 60_000;
-  return m >= 1440 ? `${num(m / 1440, 0)} d` : m >= 60 ? `${num(m / 60, 0)} h` : `${num(m, 0)} min`;
-};
 
 function figures(d: StrategyDetail, capital: number): Figure[] {
   const m = d.metrics;
@@ -330,14 +351,12 @@ function ChartFrame(props: { title: string; sub?: string; actions?: import('soli
   );
 }
 
-function Equity(props: { detail: StrategyDetail; times: TimeSource; capital: number; view: EquityView; link: PriceLink }) {
+function Equity(props: { detail: StrategyDetail; times: ArrayLike<number>; capital: number; view: EquityView; link: PriceLink }) {
   const d = props.detail;
   const t = untrack(() => props.times);
   const rows = equitySeries(t, d.equity, props.capital);
   const data = EquitySeries.fromRows(rows);
-  const allTimes = new Float64Array(d.equity.length);
-  for (let i = 0; i < allTimes.length; i++) allTimes[i] = candleMs(t, i);
-  const episodes = drawdownEpisodes(allTimes, d.equity, props.capital);
+  const episodes = drawdownEpisodes(t, d.equity, props.capital);
   return (
     <Show when={!data.isEmpty()} fallback={<p class="p-3 text-sm text-text-1">No equity.</p>}>
       <EquityChart data={data} episodes={episodes} bench={[]} view={props.view} logOk={staysPositive(d.equity)} link={props.link} label={ariaLabel(data, '')} />
@@ -360,7 +379,7 @@ const TRADE_COLUMNS: TradeCol[] = [
   { key: 'index', column: { title: '#', width: 54, align: 'right', sortable: true } },
   { key: 'side', column: { title: 'Side', width: 40, align: 'left', sortable: true } },
   { key: 'entry', column: { title: 'Entry (UTC)', width: 110, align: 'left', sortable: true } },
-  { key: 'bars', column: { title: 'Bars', width: 60, align: 'right', sortable: true, tip: 'Candles from the entry to the exit' } },
+  { key: 'bars', column: { title: 'Bars', width: 60, align: 'right', sortable: true, tip: 'Candles that the trade held. An exit at the open does not count its candle' } },
   { key: 'profit', column: { title: 'P&L', width: 80, align: 'right', sortable: true, tip: 'Profit after fees and slippage, in cash' } },
   { key: 'return', column: { title: 'Ret %', width: 64, align: 'right', sortable: true, tip: 'Profit over the value of the entry' } },
   { key: 'reason', column: { title: 'Exit', width: 52, align: 'left', sortable: true, tip: 'Why the trade closed' } },
@@ -370,7 +389,7 @@ export const TRADE_TABLE_WIDTH = minWidth(TRADE_COLUMNS.map((c) => c.column));
 
 const SHORT_REASON = { signal: 'Rule', stop: 'Stop', target: 'Target', end_of_data: 'End' } as const;
 
-function TradeList(props: { trades: readonly Trade[]; times?: TimeSource; info: DataInfo; selected?: number; onSelect: (i: number) => void }) {
+function TradeList(props: { trades: readonly Trade[]; info: DataInfo; selected?: number; onSelect: (i: number) => void }) {
   const [sort, setSort] = createSignal<SortState>(undefined);
   const order = createMemo(() => {
     const s = sort();
@@ -384,7 +403,8 @@ function TradeList(props: { trades: readonly Trade[]; times?: TimeSource; info: 
     const i = o.indexOf(trade);
     return i < 0 ? undefined : i;
   };
-  const time = (candle: number) => (props.times ? candleTime(candleMs(props.times, candle), props.info.intervalMs) : '\u2026');
+  const time = (ms: number) => candleTime(ms, props.info.intervalMs);
+  const at = (v: number) => price(v, props.info.priceDecimals);
   const row = (r: number): Cell[] => {
     const i = tradeOf(r);
     const t = props.trades[i];
@@ -393,8 +413,8 @@ function TradeList(props: { trades: readonly Trade[]; times?: TimeSource; info: 
     return [
       { text: count(i + 1), tone: 'muted' },
       { text: t.side, tone: 'neutral', node: () => <SideTag side={t.side} /> },
-      { text: time(t.entry_index), tone: 'neutral', tip: `Entry ${price(t.entry_price)} \u2192 exit ${price(t.exit_price)} at ${time(t.exit_index)}` },
-      { text: tradeText.bars(t.exit_index - t.entry_index + 1), tone: 'neutral', tip: `${count(t.exit_index - t.entry_index + 1)} candles` },
+      { text: time(t.entry_time), tone: 'neutral', tip: `Entry ${at(t.entry_price)} \u2192 exit ${at(t.exit_price)} at ${time(t.exit_time)}` },
+      { text: tradeText.bars(heldBars(t)), tone: 'neutral', tip: plural(heldBars(t), 'candle') },
       { text: tradeText.profit(t.profit), tone, tip: signed(t.profit, 2) },
       { text: tradeText.ret(ret), tone, tip: signedPct(ret, 2) },
       { text: SHORT_REASON[t.exit_reason], tone: 'neutral', tip: REASON_HELP[t.exit_reason] },
@@ -439,8 +459,8 @@ function TradeList(props: { trades: readonly Trade[]; times?: TimeSource; info: 
               <KeyValue
                 dense
                 rows={[
-                  { label: 'Entry', value: `${price(t().entry_price)}`, sub: time(t().entry_index) },
-                  { label: 'Exit', value: `${price(t().exit_price)}`, sub: `${time(t().exit_index)}, ${REASON_TEXT[t().exit_reason].toLowerCase()}` },
+                  { label: 'Entry', value: at(t().entry_price), sub: time(t().entry_time) },
+                  { label: 'Exit', value: at(t().exit_price), sub: `${time(t().exit_time)}, ${REASON_TEXT[t().exit_reason].toLowerCase()}` },
                   { label: 'Units', value: num(t().units, 4), sub: `fees ${num(t().fees, 2)}` },
                 ]}
               />

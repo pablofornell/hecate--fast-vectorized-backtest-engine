@@ -91,6 +91,8 @@ function dataInfo(source: string, c: Candles, rowsReversed: boolean): DataInfo {
     intervalMs: medianInterval(c.time),
     minPrice,
     maxPrice,
+    // The synthetic prices have ticks of 0.01.
+    priceDecimals: 2,
     volumeColumn: c.hasVolume ? 'volume' : null,
     rowsReversed,
   };
@@ -113,7 +115,8 @@ function setInfo(source: string, items: MockStrategy[], seed: number): StrategyS
     else if (sides[0] === 'long') longOnly++;
     else shortOnly++;
   }
-  const info = { source, count: items.length, longOnly, shortOnly, both };
+  const usesVolume = items.filter((s) => /"price":"volume"|"type":"volume_sma"/.test(JSON.stringify(s.json))).length;
+  const info = { source, count: items.length, longOnly, shortOnly, both, usesVolume };
   state.strategies = { info, items, seed };
   state.results = undefined;
   return info;
@@ -156,6 +159,12 @@ async function getCandles({ from, to }: Args<'get_candles'>): Promise<Result<'ge
   const c = d.candles;
   const slice = (x: Float64Array) => Array.from(x.subarray(a, b));
   return { from: a, time: slice(c.time), open: slice(c.open), high: slice(c.high), low: slice(c.low), close: slice(c.close), volume: slice(c.volume) };
+}
+
+async function getTimes(): Promise<Result<'get_times'>> {
+  if (!state.data) throw 'no data: load a CSV file or make synthetic candles first';
+  await delay();
+  return Float64Array.from(state.data.candles.time).buffer;
 }
 
 async function generateStrategies({ count, seed }: Args<'generate_strategies'>): Promise<Result<'generate_strategies'>> {
@@ -284,6 +293,7 @@ const HANDLERS: { [K in Name]: (args: Args<K>) => Promise<Result<K>> } = {
   load_data: loadData,
   generate_data: generateData,
   get_candles: getCandles,
+  get_times: getTimes,
   generate_strategies: generateStrategies,
   load_strategies: loadStrategies,
   save_strategies: saveStrategies,

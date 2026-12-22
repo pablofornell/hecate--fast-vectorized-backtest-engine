@@ -31,6 +31,11 @@ export interface Trade {
   fees: number;
   profit: number;
   exit_reason: ExitReason;
+  /** Open times of the entry and the exit candle, in Unix ms. */
+  entry_time: number;
+  exit_time: number;
+  /** A stop or a target that the open filled: the position was not held in the exit candle. */
+  gap_exit: boolean;
 }
 /** A strategy as the engine reads it (see docs/SPEC.md section 8). Shown as data, never edited here. */
 export type StrategyJson = Record<string, unknown> & { name: string };
@@ -43,6 +48,7 @@ export interface DataInfo {
   intervalMs: number;        // median time between candles
   minPrice: number;
   maxPrice: number;
+  priceDecimals: number;     // decimals that show every price of the data, from 2
   volumeColumn: string | null;
   rowsReversed: boolean;
 }
@@ -53,6 +59,7 @@ export interface StrategySetInfo {
   longOnly: number;
   shortOnly: number;
   both: number;
+  usesVolume: number;        // strategies with a rule that reads the volume
 }
 
 export interface RunProgress { runId: number; done: number; total: number; elapsedMs: number }
@@ -110,6 +117,8 @@ export interface Commands {
   load_data: { args: { path: string }; result: DataInfo };
   generate_data: { args: { candles: number; seed: number }; result: DataInfo };
   get_candles: { args: { from: number; to: number }; result: CandleSlice };          // to - from <= 200000
+  /** The time of every candle in Unix ms, as the bytes of a Float64Array. */
+  get_times: { args: Record<string, never>; result: ArrayBuffer };
   generate_strategies: { args: { count: number; seed: number }; result: StrategySetInfo };
   load_strategies: { args: { path: string }; result: StrategySetInfo };            // JSON array of strategies
   save_strategies: { args: { path: string; ids: number[] | null }; result: number }; // null = all; returns count

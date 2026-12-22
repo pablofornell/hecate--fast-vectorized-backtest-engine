@@ -98,6 +98,18 @@ fn csv_err(text: &[u8], e: csv::Error) -> Error {
     }
 }
 
+/// A quote that does not close puts the next lines in its field: those rows would be lost without
+/// any error. No column of a candle file needs a line break, so each one is an error.
+fn check_quotes(record: &csv::StringRecord, line: impl Fn() -> u64) -> Result<(), Error> {
+    if record.as_slice().contains(['\n', '\r']) {
+        return Err(err(format!(
+            "line {}: a field continues on the next line (is a quote not closed?)",
+            line()
+        )));
+    }
+    Ok(())
+}
+
 fn normalize(header: &str) -> String {
     header.trim().to_ascii_lowercase().replace(' ', "_")
 }
@@ -200,10 +212,10 @@ pub fn read_csv_info(mut reader: impl Read) -> Result<(Candles, CsvInfo), Error>
     let mut csv = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .flexible(true)
-        .trim(csv::Trim::All)
         .from_reader(text);
     let header = csv.headers().map_err(|e| csv_err(text, e))?.clone();
     let header_line = header.position().map_or(1, |p| line_at(text, p.byte()));
+    check_quotes(&header, || header_line)?;
     let cols = Columns::find(&header, header_line)?;
 
     let mut time = Vec::new();
@@ -211,10 +223,13 @@ pub fn read_csv_info(mut reader: impl Read) -> Result<(Candles, CsvInfo), Error>
     let mut offsets = Vec::new();
     let mut time_format = None;
     for record in csv.records() {
-        let record = record.map_err(|e| csv_err(text, e))?;
+        let mut record = record.map_err(|e| csv_err(text, e))?;
         // Counting lines costs a scan: only do it for an error message.
         let byte = record.position().map_or(0, |p| p.byte());
         let line = || line_at(text, byte);
+        // Before the trim: it would remove a line break at the end of a field.
+        check_quotes(&record, line)?;
+        record.trim();
         let field = |index: usize, name: &str| {
             record.get(index).ok_or_else(|| {
                 err(format!(
@@ -256,8 +271,9 @@ pub fn read_csv_info(mut reader: impl Read) -> Result<(Candles, CsvInfo), Error>
             number(cols.low, "low")?,
             number(cols.close, "close")?,
             match cols.volume {
-                // An empty volume cell is a market without volume data: 0.
-                Some(i) if record.get(i).is_some_and(|s| !s.is_empty()) => number(i, "volume")?,
+                // An empty volume cell is a market without volume data: 0. A row that ends before
+                // the cell is a cut row: an error, as for the prices.
+                Some(i) if !field(i, "volume")?.is_empty() => number(i, "volume")?,
                 _ => 0.0,
             },
         ];
@@ -310,7 +326,7 @@ enum TimeFormat {
     UnixMillis,
     UnixMicros,
     UnixNanos,
-    /// YYYYMMDD, YYYYMMDDHHMM or YYYYMMDDHHMMSS: the number of digits.
+    /// YYYYMMDD, YYYYMMDDHH, YYYYMMDDHHMM or YYYYMMDDHHMMSS: the number of digits.
     Compact(usize),
     Iso,
 }
@@ -328,11 +344,13 @@ impl std::fmt::Display for TimeFormat {
     }
 }
 
-/// A number of 8, 12 or 14 digits that is a date: YYYYMMDD[HHMM[SS]], UTC. The year is limited
-/// to 1900..=2200: as Unix times such numbers fall in 1970 to 1976, where no real data is, so
-/// the real Unix times of 1990 to 2100 are never taken for a date.
+/// A number of 8, 10, 12 or 14 digits that is a date: YYYYMMDD[HH[MM[SS]]], UTC. The year is
+/// limited to 1900..=2200. As Unix times, such numbers of 8, 12 and 14 digits fall in 1970 to 1976,
+/// where no real data is. Numbers of 10 digits are Unix seconds from 2030 to 2039: there, about 1
+/// in 100 looks like a date. The next candles do not, so such a column mixes two formats and gives
+/// an error, never a wrong time.
 fn parse_compact(s: &str) -> Option<i64> {
-    if !matches!(s.len(), 8 | 12 | 14) || !s.bytes().all(|b| b.is_ascii_digit()) {
+    if !matches!(s.len(), 8 | 10 | 12 | 14) || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let part = |from: usize, len: usize| s.get(from..from + len).map_or(Ok(0), str::parse::<i64>);
@@ -892,8 +910,16 @@ mod tests {
             );
         }
         assert_eq!(parse_time("20241302").unwrap().1, TimeFormat::UnixSeconds);
+        assert_eq!(
+            parse_time("2024010201").unwrap(),
+            (T + HOUR_MS, TimeFormat::Compact(10))
+        );
+        // Hour 24, and a real Unix time.
+        for text in ["2024010224", "1704153600"] {
+            assert_eq!(parse_time(text).unwrap().1, TimeFormat::UnixSeconds);
+        }
         // Other lengths are Unix times.
-        assert_eq!(parse_time("2024010201").unwrap().1, TimeFormat::UnixSeconds);
+        assert_eq!(parse_time("202401020").unwrap().1, TimeFormat::UnixSeconds);
     }
 
     #[test]
@@ -902,8 +928,14 @@ mod tests {
         let mut t = 631_152_000_i64; // 1990-01-01 in seconds
         while t < 4_102_444_800 {
             let expected = t * 1000;
+            // From 2030 on, some Unix seconds look like YYYYMMDDHH (see the next test).
+            if t < 1_893_456_000 {
+                assert_eq!(
+                    parse_time(&t.to_string()).unwrap(),
+                    (expected, TimeFormat::UnixSeconds)
+                );
+            }
             for (text, format) in [
-                (t.to_string(), TimeFormat::UnixSeconds),
                 ((t * 1000 + 123).to_string(), TimeFormat::UnixMillis),
                 ((t * 1_000_000 + 456).to_string(), TimeFormat::UnixMicros),
                 ((t * 1_000_000_000 + 789).to_string(), TimeFormat::UnixNanos),
@@ -914,6 +946,57 @@ mod tests {
             }
             t += 1_468_517;
         }
+    }
+
+    #[test]
+    fn unix_seconds_that_look_like_a_date_give_an_error_not_a_wrong_time() {
+        for (first, step) in [
+            (1_901_010_100_i64, 60),
+            (2_024_010_122, 3600),
+            (2_024_010_100, 86_400),
+        ] {
+            let rows: String = (0..50)
+                .map(|i| format!("{},1,2,1,2\n", first + i * step))
+                .collect();
+            let m = message(&format!("time,open,high,low,close\n{rows}"));
+            assert!(
+                m.contains("same format") && m.contains("10-digit") && m.contains("Unix seconds"),
+                "{m}"
+            );
+        }
+    }
+
+    #[test]
+    fn hourly_compact_dates_keep_the_hour() {
+        let c = csv("time,open,high,low,close\n2024010122,1,2,1,2\n2024010123,1,2,1,2\n2024010200,1,2,1,2\n").unwrap();
+        assert_eq!(c.time(), [T - 2 * HOUR_MS, T - HOUR_MS, T]);
+    }
+
+    #[test]
+    fn an_unclosed_quote_is_an_error_with_its_line() {
+        let head = "time,open,high,low,close,note\n1000,1,2,1,2,\n";
+        for rest in [
+            "2000,1,2,1,2,\"news\n3000,1,2,1,2,\n4000,1,2,1,2,\n",
+            // The lost row is the last one, and the line breaks are at the ends of the field.
+            "2000,1,2,1,2,\"\n3000,1,2,1,2,\n",
+            "2000,1,2,1,2,\"news\r\n3000,1,2,1,2,\r\n",
+            // A later quote closes it.
+            "2000,1,2,1,2,\"news\n3000,1,2,1,2,\"x\"\n4000,1,2,1,2,\n",
+        ] {
+            let m = message(&format!("{head}{rest}"));
+            assert!(m.contains("line 3") && m.contains("quote"), "{m}");
+        }
+        let m = message("time,open,high,low,close,\"note\n1000,1,2,1,2,\n2000,1,2,1,2,\n");
+        assert!(m.contains("line 1") && m.contains("quote"), "{m}");
+        // Closed quotes are fine, also around numbers and separators.
+        let c = csv(&format!("{head}\"2000\",\" 1 \",2,1,2,\"a, \"\"b\"\"\"\n")).unwrap();
+        assert_eq!(c.open(), [1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_row_cut_before_the_volume_is_an_error() {
+        let m = message("time,open,high,low,close,volume\n1000,1,2,1,2,5\n2000,1,2,1,2\n");
+        assert!(m.contains("line 3") && m.contains("\"volume\""), "{m}");
     }
 
     #[test]

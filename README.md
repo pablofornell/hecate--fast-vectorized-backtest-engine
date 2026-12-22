@@ -73,7 +73,7 @@ Correctness was proved before speed was measured.
 | `crates/fvbe-engine` | The library: candles, strategies, indicators, signals, simulation, metrics, CSV, random strategies, synthetic data |
 | `crates/fvbe-reference` | The slow reference backtester and the proof tests |
 | `crates/fvbe-cli` | The `fvbe` command-line tool |
-| `app/src-tauri` | The Tauri backend: 12 commands around the engine |
+| `app/src-tauri` | The Tauri backend: 13 commands around the engine |
 | `app/src` | The SolidJS frontend, built on the Helios components (see `app/src/ui/SOURCE.md`) |
 | `docs/SPEC.md` | The trading rules and formulas: the contract of both backtesters |
 | `docs/APP-API.md` | The contract between the app backend and the frontend |
@@ -82,7 +82,7 @@ Correctness was proved before speed was measured.
 
 ## Requirements
 
-- Rust 1.82 or newer, stable (edition 2021).
+- Rust 1.88 or newer, stable (edition 2021). The desktop app needs 1.94 or newer.
 - An x86-64 CPU with AVX2 (`x86-64-v3`). `.cargo/config.toml` sets this target. For an older CPU,
   remove that file.
 - For the app: Node 20 or newer, pnpm, and the Tauri 2 system packages. On Debian or Ubuntu this is
@@ -110,9 +110,13 @@ The defaults are 10,000, 10,000, 5 and 2.
 **CSV input:**
 - The columns are `time,open,high,low,close` and an optional `volume`.
 - The time can be Unix seconds, milliseconds, microseconds or nanoseconds, an ISO date, or a
-  compact date such as `20240131`. One file must use one format.
+  compact date: `20240131`, `2024013122` (with the hour), or with the minutes and the seconds too.
+  One file must use one format.
 - The rows can be oldest first or newest first.
-- A bad row stops the load with its line number.
+- A bad row stops the load with its line number. This includes a row that ends before one of these
+  columns, and a quote that is not closed. A field cannot contain a line break.
+- An empty `volume` cell is 0. If a file has no volume, `fvbe run` and the app give a warning when
+  strategies use the volume.
 
 ## Use the library
 
@@ -204,11 +208,11 @@ The last full check passed with these results:
 
 | Part | Tests |
 |---|---|
-| Engine | 72 |
-| Command-line tool | 27 |
+| Engine | 77 |
+| Command-line tool | 28 |
 | Reference backtester and proof tests | 18 unit, 15 equivalence, 10 look-ahead and 39 scenario tests |
-| App backend | 27, and 1 ignored timing test |
-| Frontend | 260 |
+| App backend | 30, and 2 ignored timing tests |
+| Frontend | 271 |
 
 Clippy and rustfmt gave no warnings.
 

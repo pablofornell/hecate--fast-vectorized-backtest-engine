@@ -2,7 +2,8 @@
 //! `lib.rs` only moves arguments in and results out. Types follow `app/src/api/types.ts`.
 use fvbe_engine::data::{read_csv_info, synthetic};
 use fvbe_engine::{
-    random, run_batch, run_detail, Candles, Config, Control, Error, Metrics, Side, Strategy, Trade,
+    random, run_batch, run_detail, Candles, Config, Control, Error, ExitReason, Metrics, Side,
+    Strategy, Trade,
 };
 use serde::{Deserialize, Serialize};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -28,6 +29,8 @@ pub struct DataInfo {
     pub interval_ms: i64,
     pub min_price: f64,
     pub max_price: f64,
+    /// Decimals that show every price of the data, from 2.
+    pub price_decimals: usize,
     pub volume_column: Option<String>,
     pub rows_reversed: bool,
 }
@@ -40,6 +43,8 @@ pub struct StrategySetInfo {
     pub long_only: usize,
     pub short_only: usize,
     pub both: usize,
+    /// Strategies with a rule that reads the volume.
+    pub uses_volume: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -169,13 +174,25 @@ pub struct MetricStats {
     pub bins: Vec<usize>,
 }
 
+/// A trade with what only the candles tell. The frontend has a window of the candles, not all.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TradeRow {
+    #[serde(flatten)]
+    pub trade: Trade,
+    /// Open times of the entry and the exit candle.
+    pub entry_time: i64,
+    pub exit_time: i64,
+    /// A stop or a target that the open filled: the position was not held in the exit candle.
+    pub gap_exit: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StrategyDetail {
     pub id: usize,
     pub name: String,
     pub strategy: serde_json::Value,
     pub metrics: Metrics,
-    pub trades: Vec<Trade>,
+    pub trades: Vec<TradeRow>,
     pub equity: Vec<f64>,
 }
 
@@ -191,6 +208,29 @@ pub struct CandleSlice {
 }
 
 // ---- Sources of data and strategies ----
+
+/// The decimals that write each price exactly, from 2. Prices with calculation noise (such as
+/// 1.0854000000000001) have no such number: the limit is about 8 digits of the lowest price.
+fn price_decimals(candles: &Candles, min_price: f64) -> usize {
+    let limit = (7.0 - min_price.log10().floor()).clamp(2.0, 12.0) as i32;
+    let mut decimals = 2;
+    for column in [
+        candles.open(),
+        candles.high(),
+        candles.low(),
+        candles.close(),
+    ] {
+        for &price in column {
+            // The division gives the double nearest to the decimal, as when a file is read.
+            while decimals < limit
+                && (price * 10_f64.powi(decimals)).round() / 10_f64.powi(decimals) != price
+            {
+                decimals += 1;
+            }
+        }
+    }
+    decimals as usize
+}
 
 fn describe(
     candles: &Candles,
@@ -208,18 +248,20 @@ fn describe(
     } else {
         ((gaps[mid - 1] as i128 + gaps[mid] as i128) / 2) as i64
     };
+    let min_price = candles.low().iter().copied().fold(f64::INFINITY, f64::min);
     DataInfo {
         source,
         candles: candles.len(),
         first_time: time[0],
         last_time: time[time.len() - 1],
         interval_ms,
-        min_price: candles.low().iter().copied().fold(f64::INFINITY, f64::min),
+        min_price,
         max_price: candles
             .high()
             .iter()
             .copied()
             .fold(f64::NEG_INFINITY, f64::max),
+        price_decimals: price_decimals(candles, min_price),
         volume_column,
         rows_reversed: reversed,
     }
@@ -273,6 +315,7 @@ fn set_info(strategies: &[Strategy], source: String) -> StrategySetInfo {
         long_only,
         short_only,
         both,
+        uses_volume: strategies.iter().filter(|s| s.uses_volume()).count(),
     }
 }
 
@@ -356,6 +399,16 @@ pub fn candle_slice(candles: &Candles, from: usize, to: usize) -> Result<CandleS
         close: candles.close()[from..to].to_vec(),
         volume: candles.volume()[from..to].to_vec(),
     })
+}
+
+/// The time of every candle as f64 in little-endian bytes. JSON would be about twice the size, and
+/// the webview would have to parse it. An f64 holds every time that `Candles` can have in practice.
+pub fn time_bytes(candles: &Candles) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(candles.len() * 8);
+    for &t in candles.time() {
+        bytes.extend_from_slice(&(t as f64).to_le_bytes());
+    }
+    bytes
 }
 
 // ---- Results: filter, sort, stats ----
@@ -747,6 +800,23 @@ impl Store {
     }
 }
 
+fn trade_row(candles: &Candles, config: &Config, trade: Trade) -> TradeRow {
+    // The formula of the engine for an exit at the open (SPEC section 4), so the values are equal.
+    let direction = match trade.side {
+        Side::Long => 1.0,
+        Side::Short => -1.0,
+    };
+    let open = candles.open()[trade.exit_index];
+    let open_fill = open * (1.0 - direction * config.slippage_bps / 10_000.0);
+    TradeRow {
+        entry_time: candles.time()[trade.entry_index],
+        exit_time: candles.time()[trade.exit_index],
+        gap_exit: matches!(trade.exit_reason, ExitReason::Stop | ExitReason::Target)
+            && trade.exit_price == open_fill,
+        trade,
+    }
+}
+
 impl DetailJob {
     pub fn run(self) -> Result<StrategyDetail, String> {
         let detail =
@@ -756,7 +826,11 @@ impl DetailJob {
             name: self.strategy.name.clone(),
             strategy: serde_json::to_value(&self.strategy).map_err(|e| e.to_string())?,
             metrics: detail.metrics,
-            trades: detail.trades,
+            trades: detail
+                .trades
+                .into_iter()
+                .map(|t| trade_row(&self.candles, &self.config, t))
+                .collect(),
             equity: detail.equity,
         })
     }
@@ -1204,6 +1278,56 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_decimals_of_the_prices() {
+        let decimals = |low: Vec<f64>| {
+            let high = low.clone();
+            let c = candles((0..low.len() as i64).collect(), low, high);
+            describe(&c, "x".into(), None, false).price_decimals
+        };
+        assert_eq!(decimals(vec![100.0, 101.0]), 2);
+        assert_eq!(decimals(vec![101.25, 99.5]), 2);
+        assert_eq!(decimals(vec![1.0854, 1.08615]), 5);
+        assert_eq!(decimals(vec![0.0000001234, 0.0000002]), 10);
+        // Noise does not make long texts.
+        assert_eq!(decimals(vec![0.1 + 0.2, 1.0]), 8);
+        assert_eq!(decimals(vec![30_000.123456789, 40_000.0]), 3);
+        assert_eq!(generate_data(5_000, 1).expect("data").1.price_decimals, 2);
+    }
+
+    #[test]
+    fn trades_have_the_times_and_the_gap_of_their_candles() {
+        // Long at the open of candle 1 (100). The stop is at 98.
+        let run = |open: Vec<f64>, low: Vec<f64>| {
+            let n = open.len();
+            // A weekend between the candles 1 and 2.
+            let time = (0..n as i64).map(|i| i * 10 + i64::from(i >= 2) * 1_000);
+            let close: Vec<f64> = open.iter().map(|o| o + 0.5).collect();
+            let high: Vec<f64> = open.iter().map(|o| o + 1.0).collect();
+            let candles = Candles::new(time.collect(), open, high, low, close, vec![1.0; n])
+                .expect("candles");
+            let job = DetailJob {
+                id: 0,
+                candles: Arc::new(candles),
+                strategy: strategy("s", true, false),
+                config: Config::default(),
+            };
+            job.run().expect("detail")
+        };
+        let gap = run(vec![100.0, 100.0, 90.0, 90.0], vec![99.0, 99.0, 89.0, 89.0]);
+        let t = &gap.trades[0];
+        assert_eq!((t.trade.entry_index, t.trade.exit_index), (1, 2));
+        assert_eq!((t.entry_time, t.exit_time, t.gap_exit), (10, 1_020, true));
+        let json = serde_json::to_value(t).expect("json");
+        assert_eq!(
+            (&json["entry_index"], &json["exit_time"], &json["gap_exit"]),
+            (&1.into(), &1_020.into(), &true.into())
+        );
+        let inside = run(vec![100.0, 100.0, 99.0, 90.0], vec![99.0, 99.0, 97.0, 89.0]);
+        let t = &inside.trades[0];
+        assert_eq!((t.trade.exit_index, t.gap_exit), (2, false));
+    }
+
+    #[test]
     fn reads_a_csv_file_and_reports_what_it_did() {
         let dir = std::env::temp_dir().join(format!("fvbe-app-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
@@ -1247,6 +1371,57 @@ mod tests {
             10
         );
         assert!(candle_slice(&c, 300_001, 300_002).is_err());
+    }
+
+    #[test]
+    fn gives_every_time_as_bytes() {
+        let c = candles(vec![-5, 0, 1_704_153_600_123], vec![1.0; 3], vec![2.0; 3]);
+        let times: Vec<f64> = time_bytes(&c)
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| f64::from_le_bytes(*b))
+            .collect();
+        assert_eq!(times, [-5.0, 0.0, 1_704_153_600_123.0]);
+    }
+
+    /// Run with `cargo test --release -- --ignored --nocapture time_of_the_candle_times`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn time_of_the_candle_times_against_an_open_strategy() {
+        let (c, _) = generate_data(500_000, 1).expect("data");
+        let mut store = Store::default();
+        let slice = candle_slice(&c, 0, MAX_CANDLE_SPAN).expect("slice");
+        store.set_data(c).expect("data");
+        store
+            .set_strategies(random_strategies(20, 1).expect("s").0)
+            .expect("set");
+        let job = store.begin_run(Config::default()).expect("run");
+        let m = run_job(&job, Duration::from_secs(1), |_| {}).expect("batch");
+        let results = Results::new(&job.strategies, m, job.config);
+        store
+            .finish_run(&job, Ok(results), Duration::ZERO)
+            .expect("finish");
+        let timed = |what: &str, work: &dyn Fn() -> usize| {
+            let mut ms: Vec<f64> = (0..15)
+                .map(|_| {
+                    let start = Instant::now();
+                    std::hint::black_box(work());
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            ms.sort_by(f64::total_cmp);
+            println!("{what}: {:.2} ms, {} bytes", ms[7], work());
+        };
+        let candles = store.candles().expect("candles");
+        timed("open_strategy with its JSON", &|| {
+            let detail = store.detail_job(3).expect("job").run().expect("detail");
+            serde_json::to_string(&detail).expect("json").len()
+        });
+        timed("get_candles JSON, one window", &|| {
+            serde_json::to_string(&slice).expect("json").len()
+        });
+        timed("get_times", &|| time_bytes(&candles).len());
     }
 
     #[test]

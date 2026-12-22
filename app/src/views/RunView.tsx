@@ -96,7 +96,7 @@ function Running() {
         <ProgressBar fraction={fraction()} label="Strategies done" busy={!r().progress} class="h-2.5!" />
       </div>
       <div class="grid grid-cols-4 gap-3">
-        <StatTile label="Speed" value={rate() ? perSecond(rate()!) : '\u2013'} sub={rate() ? `${bigCount((rate()! * r().candles) | 0)} candle steps/s` : 'measuring'} />
+        <StatTile label="Speed" value={rate() ? perSecond(rate()!) : '\u2013'} sub={rate() ? `${bigCount(Math.round(rate()! * r().candles))} candle steps/s` : 'measuring'} />
         <StatTile label="Elapsed" value={elapsed(elapsedMs())} />
         <StatTile label="Time left" value={left() !== undefined ? elapsed(left()!) : '\u2013'} sub={left() !== undefined ? 'at the current speed' : 'measuring'} />
         <StatTile label="Done" value={count(done())} sub={`${count(Math.max(total() - done(), 0))} to go`} />

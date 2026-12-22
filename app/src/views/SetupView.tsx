@@ -118,7 +118,7 @@ function DataInfoCard(props: { info: DataInfo }) {
           { label: 'To', value: `${date(i().lastTime)} ${new Date(i().lastTime).toISOString().slice(11, 16)}`, sub: 'UTC' },
           { label: 'Span', value: span(i().lastTime - i().firstTime) },
           { label: 'Interval', value: interval(i().intervalMs), tip: 'The median time between two candles.' },
-          { label: 'Price range', value: `${price(i().minPrice)} \u2013 ${price(i().maxPrice)}`, tip: 'Lowest low and highest high.' },
+          { label: 'Price range', value: `${price(i().minPrice, i().priceDecimals)} \u2013 ${price(i().maxPrice, i().priceDecimals)}`, tip: 'Lowest low and highest high.' },
           { label: 'Volume', value: i().volumeColumn ? `column "${i().volumeColumn}"` : 'none', tone: i().volumeColumn ? 'neutral' : 'warn' },
         ]}
       />
@@ -127,7 +127,8 @@ function DataInfoCard(props: { info: DataInfo }) {
       </Show>
       <Show when={!i().volumeColumn}>
         <Callout tone="warn" title="No volume.">
-          The volume is 0 for every candle, so rules on the volume never pass.
+          The volume is 0 for every candle, so a rule on the volume can be always true or never true.
+          <Show when={valueOf(app.strategies())?.usesVolume}>{(n) => ` ${count(n())} of the ${count(valueOf(app.strategies())!.count)} strategies use the volume: do not trust their results.`}</Show>
         </Callout>
       </Show>
     </div>
