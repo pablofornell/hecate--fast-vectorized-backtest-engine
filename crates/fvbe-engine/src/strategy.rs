@@ -123,6 +123,15 @@ impl Strategy {
             reason,
         })
     }
+
+    /// `true` if a rule reads the volume. On data without volume, which is 0 on every candle, such
+    /// a rule can be always true or never true.
+    pub fn uses_volume(&self) -> bool {
+        [&self.long, &self.short]
+            .into_iter()
+            .flatten()
+            .any(|s| s.entry.uses_volume() || s.exit.as_ref().is_some_and(Rule::uses_volume))
+    }
 }
 
 fn check_period(p: u32) -> Result<(), String> {
@@ -171,6 +180,13 @@ impl Rule {
             Rule::Is(a, _, b) => a.check().and(b.check()),
         }
     }
+
+    fn uses_volume(&self) -> bool {
+        match self {
+            Rule::All(rules) | Rule::Any(rules) => rules.iter().any(Rule::uses_volume),
+            Rule::Is(a, _, b) => a.is_volume() || b.is_volume(),
+        }
+    }
 }
 
 impl Operand {
@@ -181,6 +197,13 @@ impl Operand {
             Operand::Value(v) => Err(format!("the value {v} is not a finite number")),
             Operand::Indicator(i) => i.check(),
         }
+    }
+
+    fn is_volume(&self) -> bool {
+        matches!(
+            self,
+            Operand::Price(PriceField::Volume) | Operand::Indicator(Indicator::VolumeSma { .. })
+        )
     }
 }
 
@@ -214,5 +237,36 @@ fn check_macd(fast: u32, slow: u32) -> Result<(), String> {
         Err(format!(
             "the fast period {fast} is not less than the slow period {slow}"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_rules_that_read_the_volume() {
+        let is = |a, b| Rule::Is(a, Op::Below, b);
+        let close = Operand::Price(PriceField::Close);
+        let strategy = |entry: Rule, exit: Option<Rule>| Strategy {
+            name: String::new(),
+            long: None,
+            short: Some(SideRules {
+                entry,
+                exit,
+                stop: None,
+                target: None,
+            }),
+        };
+        let plain = is(close, Operand::Value(1.0));
+        let volume = is(Operand::Price(PriceField::Volume), Operand::Value(1.0));
+        let sma = is(
+            close,
+            Operand::Indicator(Indicator::VolumeSma { period: 5 }),
+        );
+        assert!(!strategy(plain.clone(), Some(plain.clone())).uses_volume());
+        assert!(strategy(volume.clone(), None).uses_volume());
+        assert!(strategy(plain.clone(), Some(volume)).uses_volume());
+        assert!(strategy(Rule::All(vec![plain.clone(), Rule::Any(vec![sma])]), None).uses_volume());
     }
 }

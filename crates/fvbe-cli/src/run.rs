@@ -171,6 +171,16 @@ pub fn run(raw: &[String], out: &mut dyn Write) -> Result<(), String> {
     let order = rank(&metrics, key, top);
     let io = |e: std::io::Error| format!("cannot write the report: {e}");
     writeln!(out, "Data: {info}.").map_err(io)?;
+    let on_volume = strategies.iter().filter(|s| s.uses_volume()).count();
+    if info.volume_column.is_none() && on_volume > 0 {
+        writeln!(
+            out,
+            "Warning: {on_volume} of {} strategies use the volume, but the data has none. \
+             Their volume rules can be always true or never true.",
+            strategies.len()
+        )
+        .map_err(io)?;
+    }
     writeln!(
         out,
         "{} strategies on {} candles in {seconds:.3} s. Best {} by {}:",
@@ -425,6 +435,36 @@ mod tests {
         .unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Data: volume from column \"Volume BTC\"; rows were newest first and have been reversed."), "{text}");
+    }
+
+    #[test]
+    fn warns_about_volume_rules_on_data_without_volume() {
+        let (csv, json) = (TempFile::new("novol.csv"), TempFile::new("novol.json"));
+        std::fs::write(
+            &json.0,
+            r#"[
+              {"name": "v", "long": {"entry": {"is": [{"price": "volume"}, "below", {"value": 100}]}, "stop": {"type": "percent", "value": 1}}},
+              {"name": "c", "long": {"entry": {"is": [{"price": "close"}, "below", {"value": 100}]}, "stop": {"type": "percent", "value": 1}}}
+            ]"#,
+        )
+        .unwrap();
+        let go = |text: &str| {
+            std::fs::write(&csv.0, text).unwrap();
+            let mut out = Vec::new();
+            run(
+                &args(&["--data", &csv.0, "--strategies", &json.0]),
+                &mut out,
+            )
+            .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let text = go("time,open,high,low,close\n1000,1,2,1,2\n2000,1,2,1,2\n");
+        assert!(
+            text.contains("Warning: 1 of 2 strategies use the volume"),
+            "{text}"
+        );
+        let text = go("time,open,high,low,close,volume\n1000,1,2,1,2,5\n2000,1,2,1,2,5\n");
+        assert!(!text.contains("Warning"), "{text}");
     }
 
     #[test]
