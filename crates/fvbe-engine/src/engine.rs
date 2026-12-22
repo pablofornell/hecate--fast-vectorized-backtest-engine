@@ -12,14 +12,22 @@ pub fn run_batch(
     config: &Config,
     control: &Control,
 ) -> Result<Vec<Metrics>, Error> {
+    let all = 0..candles.len();
     batch(
         candles,
         strategies,
+        std::slice::from_ref(&all),
         config,
         control,
         |strategy, indicators| {
-            let all = 0..candles.len();
-            simulate(candles, all, strategy, indicators, config, &mut Discard)
+            simulate(
+                candles,
+                all.clone(),
+                strategy,
+                indicators,
+                config,
+                &mut Discard,
+            )
         },
     )
 }
@@ -41,6 +49,7 @@ pub fn run_batch_windows(
     batch(
         candles,
         strategies,
+        windows,
         config,
         control,
         |strategy, indicators| {
@@ -65,11 +74,12 @@ pub fn run_batch_windows(
 fn batch<T: Send>(
     candles: &Candles,
     strategies: &[Strategy],
+    windows: &[Range<usize>],
     config: &Config,
     control: &Control,
     run: impl Fn(&Strategy, &Indicators) -> T + Sync,
 ) -> Result<Vec<T>, Error> {
-    config.validate()?;
+    check_config(candles, windows, config)?;
     strategies.iter().try_for_each(Strategy::validate)?;
     let mut results = Vec::with_capacity(strategies.len());
     for range in groups(strategies, candles.len(), control.max_indicator_bytes)? {
@@ -92,6 +102,32 @@ fn batch<T: Send>(
         return Err(Error::Cancelled);
     }
     Ok(results)
+}
+
+/// The checks of the configuration, also the ones that need the candles. Only the
+/// candles of the windows count: a later candle must not change the result.
+fn check_config(candles: &Candles, windows: &[Range<usize>], config: &Config) -> Result<(), Error> {
+    config.validate()?;
+    if (config.swap_long != 0.0 || config.swap_short != 0.0) && candles.nights().is_none() {
+        return Err(Error::Config(
+            "a swap needs the nights of the candles, and there are none".into(),
+        ));
+    }
+    if config.spread > 0.0 {
+        for w in windows {
+            let low = candles.low()[w.clone()]
+                .iter()
+                .fold(f64::INFINITY, |a, &b| a.min(b));
+            if config.fill(low, -1.0) <= 0.0 {
+                return Err(Error::Config(format!(
+                    "the spread {} is too large for the lowest price {low}: \
+                     a sell would fill at 0 or less",
+                    config.spread
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_window(candles: &Candles, window: &Range<usize>) -> Result<(), Error> {
@@ -127,7 +163,7 @@ pub fn run_detail_window(
     config: &Config,
 ) -> Result<Detail, Error> {
     check_window(candles, &window)?;
-    config.validate()?;
+    check_config(candles, std::slice::from_ref(&window), config)?;
     strategy.validate()?;
     let strategies = std::slice::from_ref(strategy);
     groups(

@@ -2,7 +2,7 @@ use crate::Error;
 use std::ops::Range;
 
 /// OHLCV history of one instrument, one column per field. Always valid: the
-/// only way to make one is [`Candles::new`].
+/// only ways to make one are [`Candles::new`] and [`Candles::with_nights`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candles {
     time: Vec<i64>,
@@ -11,6 +11,15 @@ pub struct Candles {
     low: Vec<f64>,
     close: Vec<f64>,
     volume: Vec<f64>,
+    nights: Option<Nights>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Nights {
+    each: Vec<u8>,
+    /// `total[t]` is the sum of `each[0..=t]`: the nights of a position are one
+    /// subtraction. A whole number, so f64 is exact.
+    total: Vec<f64>,
 }
 
 impl Candles {
@@ -59,7 +68,37 @@ impl Candles {
             low,
             close,
             volume,
+            nights: None,
         })
+    }
+
+    /// Adds the swap nights: `nights[t]` is the number of nights between candle
+    /// `t-1` and candle `t` by the rules of the broker, usually 0, 1 or 3.
+    /// `nights[0]` is 0, because there is no candle before it.
+    pub fn with_nights(mut self, nights: Vec<u8>) -> Result<Self, Error> {
+        if nights.len() != self.len() {
+            return Err(Error::Candles(format!(
+                "there are {} values of nights for {} candles",
+                nights.len(),
+                self.len()
+            )));
+        }
+        if nights[0] != 0 {
+            return Err(Error::Candles("the first value of nights must be 0".into()));
+        }
+        let mut sum = 0.0;
+        let total = nights
+            .iter()
+            .map(|&n| {
+                sum += f64::from(n);
+                sum
+            })
+            .collect();
+        self.nights = Some(Nights {
+            each: nights,
+            total,
+        });
+        Ok(self)
     }
 
     #[allow(clippy::len_without_is_empty)] // never empty
@@ -83,6 +122,14 @@ impl Candles {
     }
     pub fn volume(&self) -> &[f64] {
         &self.volume
+    }
+    /// `None` without [`Candles::with_nights`].
+    pub fn nights(&self) -> Option<&[u8]> {
+        self.nights.as_ref().map(|n| n.each.as_slice())
+    }
+    /// The sum of the nights up to and including each candle.
+    pub(crate) fn total_nights(&self) -> Option<&[f64]> {
+        self.nights.as_ref().map(|n| n.total.as_slice())
     }
 
     /// Average number of candles in a year of 365.25 days. It includes the
@@ -117,5 +164,18 @@ mod tests {
         .expect("candles");
         let expected = 365.25 * 86_400_000.0 / 2f64.powi(64);
         assert!((c.per_year() / expected - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn nights_are_checked_and_summed() {
+        let c = crate::testing::closes(&[1.0; 5]);
+        assert_eq!((c.nights(), c.total_nights()), (None, None));
+        for bad in [vec![], vec![0; 4], vec![0; 6], vec![1, 0, 0, 0, 0]] {
+            let result = c.clone().with_nights(bad);
+            assert!(matches!(result, Err(Error::Candles(_))), "{result:?}");
+        }
+        let c = c.with_nights(vec![0, 1, 0, 3, 1]).expect("nights");
+        assert_eq!(c.nights(), Some(&[0, 1, 0, 3, 1][..]));
+        assert_eq!(c.total_nights(), Some(&[0.0, 1.0, 1.0, 4.0, 5.0][..]));
     }
 }

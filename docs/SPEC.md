@@ -21,6 +21,8 @@ The data types are in `crates/fvbe-engine/src`.
 
 ## 2. Order of events in candle `t`
 
+0. **Swap.** A position that is open at the close of `t-1` gets the swap of the nights between `t-1` and
+   `t` (section 4), before any exit in candle `t`.
 1. **Open.** An entry or exit decided at the close of `t-1` is filled at `open[t]`.
    - Position open and its exit rule was true at `t-1`: exit at the open, reason `signal`.
    - No position at the close of `t-1` and one entry rule was true at `t-1`: enter at the open.
@@ -51,7 +53,7 @@ Consequences:
 
 ## 3. Stop and target levels
 
-- Base = `open[entry_index]` (market price, no slippage).
+- Base = `open[entry_index]` (market price, no slippage and no spread).
 - Distance: `percent` = `base * value / 100`. `atr` = `mult * ATR(period)` at the signal candle
   (`entry_index - 1`).
 - If a level uses an ATR that is NaN at the signal candle, the entry does not occur.
@@ -61,19 +63,33 @@ Consequences:
 ## 4. Fills and costs
 
 - `slip = slippage_bps / 10000`, `fee = fee_bps / 10000`.
-- A buy (long entry, short exit) fills at `market * (1 + slip)`. A sell fills at `market * (1 - slip)`.
-  This applies to all exits, also targets and `end_of_data`.
+- The candle prices are the middle price. `spread` is the full spread, in price units.
+- A buy (long entry, short exit) fills at `market * (1 + slip) + spread / 2`. A sell fills at
+  `market * (1 - slip) - spread / 2`. This applies to all exits, also targets and `end_of_data`.
+  Stops and targets are touched by the candle prices, without the spread.
 - `initial_capital` and `trade_value` must be from `1e-6` to `1e15`. Outside these limits the metrics can
   overflow to infinity, so the engine gives a configuration error.
 - `units = trade_value / entry_fill`.
-- Fee of each fill = `units * fill * fee`.
+- Fee of each fill = `units * fill * fee + units * commission_per_unit`.
+- **Swap.** `nights[t]` is the number of swap nights between candle `t-1` and candle `t`, usually 0, 1 or 3.
+  The caller calculates it (`Candles::with_nights`), because the hour of the roll and the triple day are rules
+  of the broker. `nights[0]` must be 0. The rate is `swap_long` or `swap_short`: cash for one unit and one
+  night, negative is a cost.
+  - A position that is open at the close of `t-1` gets `units * rate * nights[t]` at the open of `t`, also if
+    it exits in candle `t`. A position that enters at the open of `t` does not.
+  - `swap` of a trade = `units * rate * (nights[entry_index+1] + ... + nights[exit_index])`.
 - `gross = units * (exit_fill - entry_fill)` for long, negated for short.
-- `profit = gross - entry_fee - exit_fee`.
+- `profit = gross - entry_fee - exit_fee + swap`.
+- Checks, each one a configuration error:
+  - `spread` and `commission_per_unit` are from 0 to `1e15`. The swaps are from `-1e15` to `1e15`.
+  - A swap that is not 0 needs the `nights` of the candles.
+  - A sell fill must be more than 0: `spread / 2 < lowest low * (1 - slip)`. The lowest low is the one of the
+    candles of the run (in a window, only the candles of the window). One bad window is an error for the whole call.
 
 ## 5. Equity and metrics
 
 - `equity[t]` at the close of `t` = `initial_capital` + profit of closed trades + open result.
-  Open result = `units * (close[t] - entry_fill) * direction - entry_fee`.
+  Open result = `units * (close[t] - entry_fill) * direction - entry_fee` + the swap up to `t`.
 - `net_profit` = sum of `profit`.
 - Drawdown: the peak starts at `initial_capital`. `max_drawdown` = max of `peak - equity[t]`.
   `max_drawdown_pct` = max of `(peak - equity[t]) / peak`. The two maxima can be at different candles.
@@ -124,6 +140,9 @@ pub fn run_batch_windows(candles: &Candles, strategies: &[Strategy], windows: &[
 pub fn run_detail_window(candles: &Candles, strategy: &Strategy, window: Range<usize>, config: &Config)
     -> Result<Detail, Error>;
 
+// Optional column for the swap. An error if the length is not the number of candles or nights[0] is not 0.
+impl Candles { pub fn with_nights(self, nights: Vec<u8>) -> Result<Self, Error>; }
+
 pub struct Control { /* done: AtomicUsize, cancel: AtomicBool, max_indicator_bytes */ }
 // A batch whose indicators need more than max_indicator_bytes runs in groups of strategies, one group after
 // the other. Only one strategy that needs more than the limit alone gives Error::Memory.
@@ -163,7 +182,7 @@ A window `s..e` is the candles `s` to `e-1`. A run on all the candles is the win
   reads candle `s-1`, if it exists. An ATR level reads the ATR of the signal candle.
 - The last candle that can give a signal is `e-2`. In sections 2 and 5, `e-1` takes the place of `n-1`: a
   position that is open at `e-1` exits at `close[e-1]`, reason `end_of_data`. No trade goes out of the window,
-  and the candles from `e` onward have no effect.
+  and the candles and nights from `e` onward have no effect.
 - The metrics use only the candles of the window. In Sharpe, `n` is the window length `e - s`,
   `d[0] = equity[s] - initial_capital`, and the candles per year come from the times of the window:
   `(e - s - 1) * year / (time[e-1] - time[s])`.

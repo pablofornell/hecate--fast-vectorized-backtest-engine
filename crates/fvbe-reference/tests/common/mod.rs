@@ -263,8 +263,50 @@ fn sized(n: usize, size: Size) -> usize {
     }
 }
 
-/// The data sets of a family. `tiny` is a group of 2 to 60 candles, the others are one set.
+/// Nights for `n` candles: 0 for most of them, else 1, sometimes 3.
+fn random_nights(n: usize, seed: u64) -> Vec<u8> {
+    let mut rng = Rng::new(seed ^ 0x4E16);
+    let mut nights: Vec<u8> = (0..n)
+        .map(|_| [0, 1, 3][rng.weighted(&[70, 24, 6])])
+        .collect();
+    nights[0] = 0;
+    nights
+}
+
+/// `to` with the nights of `from`: for a copy of the candles with other prices.
+pub fn keep_nights(to: Candles, from: &Candles) -> Candles {
+    match from.nights() {
+        Some(nights) => to.with_nights(nights.to_vec()).expect("valid nights"),
+        None => to,
+    }
+}
+
+pub fn without_nights(c: &Candles) -> Candles {
+    let col = |x: &[f64]| x.to_vec();
+    Candles::new(
+        c.time().to_vec(),
+        col(c.open()),
+        col(c.high()),
+        col(c.low()),
+        col(c.close()),
+        col(c.volume()),
+    )
+    .expect("valid candles")
+}
+
+/// The data sets of a family, all with swap nights. A config without a swap ignores them.
 pub fn data_sets(name: &str, size: Size) -> Vec<DataSet> {
+    let mut sets = price_sets(name, size);
+    for (i, set) in sets.iter_mut().enumerate() {
+        let n = set.candles.len();
+        let nights = random_nights(n, (n * 100 + i) as u64);
+        set.candles = set.candles.clone().with_nights(nights).expect("nights");
+    }
+    sets
+}
+
+/// `tiny` is a group of 2 to 60 candles, the others are one set.
+fn price_sets(name: &str, size: Size) -> Vec<DataSet> {
     let one = |candles| {
         vec![DataSet {
             name: name.to_string(),
@@ -312,7 +354,7 @@ pub fn data_sets(name: &str, size: Size) -> Vec<DataSet> {
 }
 
 /// Valid candles after the first `k + 1` ones that are nothing like the original: other
-/// level, other volatility, other volume. The times of the original are kept.
+/// level, other volatility, other volume, other nights. The times of the original are kept.
 pub fn change_future(candles: &Candles, k: usize, seed: u64) -> Candles {
     let n = candles.len();
     let mut rng = Rng::new(seed);
@@ -355,8 +397,17 @@ pub fn change_future(candles: &Candles, k: usize, seed: u64) -> Candles {
         );
     }
     let [open, high, low, close, volume] = cols;
-    Candles::new(candles.time().to_vec(), open, high, low, close, volume)
-        .expect("the changed future is valid")
+    let changed = Candles::new(candles.time().to_vec(), open, high, low, close, volume)
+        .expect("the changed future is valid");
+    let Some(nights) = candles.nights() else {
+        return changed;
+    };
+    let mut nights = nights.to_vec();
+    for x in &mut nights[k + 1..] {
+        // Always another number.
+        *x = (*x + 1 + rng.below(3) as u8) % 4;
+    }
+    changed.with_nights(nights).expect("valid nights")
 }
 
 /// Like `change_future`, but the open of candle `k + 1` stays: only its high, low, close and
@@ -383,7 +434,9 @@ pub fn change_fill_candle(candles: &Candles, k: usize, seed: u64) -> Candles {
     cols[3][at] = rng.range(low, high);
     cols[4][at] = rng.range(0.0, 5_000.0).round();
     let [o, h, l, c, v] = cols;
-    Candles::new(candles.time().to_vec(), o, h, l, c, v).expect("the changed candle is valid")
+    let filled =
+        Candles::new(candles.time().to_vec(), o, h, l, c, v).expect("the changed candle is valid");
+    keep_nights(filled, &changed)
 }
 
 pub fn truncate(candles: &Candles, k: usize) -> Candles {
@@ -393,7 +446,7 @@ pub fn truncate(candles: &Candles, k: usize) -> Candles {
 /// Only the candles of the window, as a history of its own.
 pub fn cut(candles: &Candles, window: Range<usize>) -> Candles {
     let col = |x: &[f64]| x[window.clone()].to_vec();
-    Candles::new(
+    let piece = Candles::new(
         candles.time()[window.clone()].to_vec(),
         col(candles.open()),
         col(candles.high()),
@@ -401,18 +454,30 @@ pub fn cut(candles: &Candles, window: Range<usize>) -> Candles {
         col(candles.close()),
         col(candles.volume()),
     )
-    .expect("2 candles or more of a valid history are valid")
+    .expect("2 candles or more of a valid history are valid");
+    let Some(nights) = candles.nights() else {
+        return piece;
+    };
+    let mut nights = nights[window].to_vec();
+    nights[0] = 0; // no candle of the piece is before it
+    piece.with_nights(nights).expect("valid nights")
 }
 
 // ---------------------------------------------------------------------------------------------
 // Configs
 
-pub fn configs() -> [(&'static str, Config); 5] {
+pub const CONFIGS: usize = 7;
+
+/// The costs in cash for one unit are fractions of the lowest price, so that they fit the data.
+/// `change_future` can make lower prices, but not low enough to reject the spread.
+pub fn configs(candles: &Candles) -> [(&'static str, Config); CONFIGS] {
+    let lowest = candles.low().iter().fold(f64::INFINITY, |a, b| a.min(*b));
     let cfg = |initial_capital, trade_value, fee_bps, slippage_bps| Config {
         initial_capital,
         trade_value,
         fee_bps,
         slippage_bps,
+        ..Config::default()
     };
     [
         ("zero-cost", cfg(10_000.0, 10_000.0, 0.0, 0.0)),
@@ -421,12 +486,31 @@ pub fn configs() -> [(&'static str, Config); 5] {
         ("small-trades", cfg(50_000.0, 7_500.0, 10.0, 5.0)),
         // The trade is larger than the account: the equity can be negative.
         ("big-trades", cfg(2_000.0, 30_000.0, 5.0, 2.0)),
+        (
+            "spread-commission",
+            Config {
+                spread: 0.004 * lowest,
+                commission_per_unit: 0.0005 * lowest,
+                ..cfg(10_000.0, 10_000.0, 0.0, 0.0)
+            },
+        ),
+        // All the costs together. The long side pays the swap, the short side gets it.
+        (
+            "broker",
+            Config {
+                spread: 0.001 * lowest,
+                commission_per_unit: 0.0002 * lowest,
+                swap_long: -0.002 * lowest,
+                swap_short: 0.001 * lowest,
+                ..cfg(10_000.0, 10_000.0, 1.0, 2.0)
+            },
+        ),
     ]
 }
 
-/// Each strategy is run with two of the five configs, so all configs get the same share.
+/// Each strategy is run with two of the configs, so all configs get the same share.
 pub fn config_of(strategy_index: usize, config_index: usize) -> bool {
-    strategy_index % 5 == config_index || (strategy_index + 1) % 5 == config_index
+    strategy_index % CONFIGS == config_index || (strategy_index + 1) % CONFIGS == config_index
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -769,6 +853,7 @@ fn diff_trade(f: &Trade, s: &Trade, trade_value: f64, dev: &mut Deviation) -> Op
         ("exit_price", f.exit_price, s.exit_price, 0.0),
         ("units", f.units, s.units, 0.0),
         ("fees", f.fees, s.fees, 1e-4 * trade_value),
+        ("swap", f.swap, s.swap, 1e-4 * trade_value),
         ("profit", f.profit, s.profit, 0.1 * trade_value),
     ];
     for (name, a, b, floor) in checks {

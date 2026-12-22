@@ -57,6 +57,7 @@ const trade = (entry: number, exit: number, profit: number, over: Partial<Trade>
   exit_price: 100 + profit / 10,
   units: 10,
   fees: 1,
+  swap: 0,
   profit,
   exit_reason: 'signal',
   entry_time: entry * 3_600_000,

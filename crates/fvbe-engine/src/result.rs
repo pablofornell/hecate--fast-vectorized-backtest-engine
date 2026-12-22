@@ -23,13 +23,15 @@ pub struct Trade {
     pub side: Side,
     pub entry_index: usize,
     pub exit_index: usize,
-    /// Fill prices: slippage is included.
+    /// Fill prices: slippage and half the spread are included.
     pub entry_price: f64,
     pub exit_price: f64,
     pub units: f64,
-    /// Entry fee plus exit fee, in cash.
+    /// Entry fee plus exit fee, in cash. The commission is included.
     pub fees: f64,
-    /// Net result in cash: slippage and fees are included.
+    /// Overnight swap of the whole trade, in cash. Negative is a cost.
+    pub swap: f64,
+    /// Net result in cash: slippage, spread, fees and swap are included.
     pub profit: f64,
     pub exit_reason: ExitReason,
 }

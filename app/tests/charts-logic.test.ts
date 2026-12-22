@@ -82,6 +82,7 @@ const t = (entry: number, exit: number, side: 'long' | 'short' = 'long', profit 
   exit_price: 1,
   units: 1,
   fees: 0,
+  swap: 0,
   profit,
   exit_reason: 'signal',
   entry_time: entry * 60_000,

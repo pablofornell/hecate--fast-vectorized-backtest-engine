@@ -11,6 +11,11 @@ export interface Config {
   trade_value: number;
   fee_bps: number;
   slippage_bps: number;
+  // The app has no fields for these costs: it does not send them, and the engine uses 0.
+  spread?: number;
+  commission_per_unit?: number;
+  swap_long?: number;
+  swap_short?: number;
 }
 export interface Metrics {
   net_profit: number;
@@ -29,6 +34,8 @@ export interface Trade {
   exit_price: number;
   units: number;
   fees: number;
+  /** Overnight swap in cash, in the profit. Always 0 in the app. */
+  swap: number;
   profit: number;
   exit_reason: ExitReason;
   /** Open times of the entry and the exit candle, in Unix ms. */

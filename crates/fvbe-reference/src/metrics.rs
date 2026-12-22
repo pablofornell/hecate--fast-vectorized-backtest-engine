@@ -76,6 +76,7 @@ mod tests {
             exit_price: 1.0,
             units: 1.0,
             fees: 0.0,
+            swap: 0.0,
             profit,
             exit_reason: ExitReason::Signal,
         }

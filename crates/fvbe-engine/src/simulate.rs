@@ -54,8 +54,26 @@ struct SidePlan<'a> {
     target: Option<Distance<'a>>,
 }
 
+/// The overnight swap of a position.
+struct Swap<'a> {
+    /// Cash of the whole position for one night.
+    night: f64,
+    /// Nights from candle 0 up to each candle.
+    total: &'a [f64],
+    /// Nights up to the entry candle: the position does not get them.
+    before: f64,
+}
+
+impl Swap<'_> {
+    /// All the swap from the entry up to and including the open of candle `t`.
+    #[inline]
+    fn until(&self, t: usize) -> f64 {
+        self.night * (self.total[t] - self.before)
+    }
+}
+
 /// An open trade.
-struct Position {
+struct Position<'a> {
     side: Side,
     /// 1 for long, -1 for short.
     direction: f64,
@@ -63,6 +81,8 @@ struct Position {
     entry_fill: f64,
     entry_fee: f64,
     units: f64,
+    /// `None` when the swap of this side is 0.
+    swap: Option<Swap<'a>>,
     /// Infinite when it does not exist. The same for `target`.
     stop: f64,
     target: f64,
@@ -99,7 +119,12 @@ impl<'a> SidePlan<'a> {
     }
 
     /// Enters at the open after the signal. `None` if a level has no ATR yet.
-    fn open(&self, candles: &Candles, config: &Config, signal: usize) -> Option<Position> {
+    fn open<'c>(
+        &self,
+        candles: &'c Candles,
+        config: &Config,
+        signal: usize,
+    ) -> Option<Position<'c>> {
         let entry_index = signal + 1;
         let base = candles.open()[entry_index];
         let distance = |level: &Option<Distance>| match level {
@@ -110,20 +135,31 @@ impl<'a> SidePlan<'a> {
         if stop.is_nan() || target.is_nan() {
             return None;
         }
-        let direction = match self.side {
-            Side::Long => 1.0,
-            Side::Short => -1.0,
+        let (direction, rate) = match self.side {
+            Side::Long => (1.0, config.swap_long),
+            Side::Short => (-1.0, config.swap_short),
         };
-        let entry_fill = base * (1.0 + direction * config.slippage_bps / 10_000.0);
+        let entry_fill = config.fill(base, direction);
         let units = config.trade_value / entry_fill;
+        let swap = (rate != 0.0).then(|| {
+            let total = candles
+                .total_nights()
+                .expect("check_config needs nights for a swap");
+            Swap {
+                night: units * rate,
+                total,
+                before: total[entry_index],
+            }
+        });
         Some(
             Position {
                 side: self.side,
                 direction,
                 entry_index,
                 entry_fill,
-                entry_fee: units * entry_fill * (config.fee_bps / 10_000.0),
+                entry_fee: config.fee(units, entry_fill),
                 units,
+                swap,
                 stop: base - direction * stop,
                 target: base + direction * target,
                 floor: 0.0,
@@ -137,7 +173,7 @@ impl<'a> SidePlan<'a> {
 /// How a position ends: candle, market price and reason.
 type Exit = (usize, f64, ExitReason);
 
-impl Position {
+impl Position<'_> {
     fn with_touch(mut self) -> Self {
         let (floor, ceiling) = match self.side {
             Side::Long => (self.stop, self.target),
@@ -184,9 +220,15 @@ impl Position {
     }
 
     fn close(&self, (exit_index, market, exit_reason): Exit, config: &Config) -> Trade {
-        let exit_price = market * (1.0 - self.direction * config.slippage_bps / 10_000.0);
-        let exit_fee = self.units * exit_price * (config.fee_bps / 10_000.0);
+        let exit_price = config.fill(market, -self.direction);
+        let exit_fee = config.fee(self.units, exit_price);
         let gross = self.units * (exit_price - self.entry_fill) * self.direction;
+        let mut profit = gross - self.entry_fee - exit_fee;
+        let mut swap = 0.0;
+        if let Some(s) = &self.swap {
+            swap = s.until(exit_index);
+            profit += swap;
+        }
         Trade {
             side: self.side,
             entry_index: self.entry_index,
@@ -195,7 +237,8 @@ impl Position {
             exit_price,
             units: self.units,
             fees: self.entry_fee + exit_fee,
-            profit: gross - self.entry_fee - exit_fee,
+            swap,
+            profit,
             exit_reason,
         }
     }
@@ -266,7 +309,10 @@ impl Account {
         let closed = self.initial + self.net_profit;
         for (t, close) in (from..to).zip(&close[from..to]) {
             let open_result = p.units * (close - p.entry_fill) * p.direction - p.entry_fee;
-            let equity = closed + open_result;
+            let mut equity = closed + open_result;
+            if let Some(swap) = &p.swap {
+                equity += swap.until(t);
+            }
             self.observe(equity);
             sink.equity(t, equity);
         }

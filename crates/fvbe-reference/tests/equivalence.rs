@@ -69,7 +69,7 @@ fn compare_sets(sets: &[DataSet], plan: &Plan, needs: &Needs, test: &str) {
         let scale = Scale::of(&set.candles);
         let mut strategies = dense_strategies(&scale, plan.dense, seed);
         strategies.extend(random::strategies(plan.ladders, seed));
-        for (ci, (config_name, config)) in configs().iter().enumerate() {
+        for (ci, (config_name, config)) in configs(&set.candles).iter().enumerate() {
             let mine: Vec<Strategy> = strategies
                 .iter()
                 .enumerate()

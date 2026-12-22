@@ -7,7 +7,7 @@ mod common;
 
 use common::{
     change_future, config_of, configs, cut, data_sets, dense_strategies, diff, json, same_metrics,
-    Coverage, Deviation, Rng, Scale, Size, SET_NAMES,
+    Coverage, Deviation, Rng, Scale, Size, CONFIGS, SET_NAMES,
 };
 use fvbe_engine::{
     random, run_batch, run_batch_windows, run_detail, run_detail_window, Candles, Config, Control,
@@ -74,7 +74,7 @@ fn the_full_window_is_the_normal_run() {
         for (i, set) in data_sets(name, Size::Full).iter().enumerate() {
             let (c, all) = (&set.candles, 0..set.candles.len());
             let strategies = strategies_for(c, 150, 40, 300 + i as u64);
-            for (config_name, config) in configs() {
+            for (config_name, config) in configs(c) {
                 let normal =
                     run_batch(c, &strategies, &config, &Control::default()).expect("batch");
                 let windowed = batch_windows(c, &strategies, std::slice::from_ref(&all), &config);
@@ -143,7 +143,7 @@ fn without_indicators_a_window_is_a_cut() {
             let mut rng = Rng::new(9_000 + (100 * i + j) as u64);
             let strategies = strategies_without_memory(c, 120, rng.next_u64());
             let windows = random_windows(&mut rng, c.len(), 12);
-            let (_, config) = configs()[(i + j) % 5];
+            let (_, config) = configs(c)[(i + j) % CONFIGS];
             let windowed = batch_windows(c, &strategies, &windows, &config);
             for (w, window) in windows.iter().enumerate() {
                 let piece = cut(c, window.clone());
@@ -174,13 +174,14 @@ fn compare_with_reference(names: &[&str]) {
     let mut deviation = Deviation::default();
     // Trades of a signal at the first candle and of a signal exit at the last candle.
     let (mut first, mut last) = (0u64, 0u64);
+    let mut with_swap = 0u64;
     let mut inside_a_word = 0u64;
     for name in names {
         for (si, set) in data_sets(name, Size::Full).iter().enumerate() {
             let c = &set.candles;
             let mut rng = Rng::new(c.len() as u64 * 31 + si as u64);
             let strategies = strategies_for(c, 300, 60, rng.next_u64());
-            for (ci, (config_name, config)) in configs().iter().enumerate() {
+            for (ci, (config_name, config)) in configs(c).iter().enumerate() {
                 let mine: Vec<Strategy> = (strategies.iter().enumerate())
                     .filter(|(i, _)| config_of(*i, ci))
                     .map(|(_, s)| s.clone())
@@ -210,6 +211,7 @@ fn compare_with_reference(names: &[&str]) {
                                 assert!(t.exit_index < window.end, "{what}\n{t:?}");
                                 first += (t.entry_index == window.start + 1) as u64;
                                 last += (t.exit_index == window.end - 1) as u64;
+                                with_swap += (t.swap != 0.0) as u64;
                             }
                             inside_a_word += (window.end % 64 != 0 && window.end < c.len()) as u64;
                             coverage.observe(c, s, &slow);
@@ -221,10 +223,11 @@ fn compare_with_reference(names: &[&str]) {
     }
     println!(
         "[windows {names:?}] {}\n  {first} entries at s+1, {last} exits at e-1, \
-         {inside_a_word} runs that end inside a word\n  largest deviation: {}",
+         {with_swap} trades with a swap, {inside_a_word} runs that end inside a word\n  largest deviation: {}",
         coverage.report(),
         deviation.report()
     );
+    assert!(with_swap > 100, "{with_swap} trades with a swap");
     assert!(first > 100 && last > 100 && inside_a_word > 100);
     assert!(coverage.reasons.iter().flatten().all(|r| *r > 0));
 }
@@ -257,14 +260,19 @@ fn the_candles_after_the_window_change_nothing() {
         .enumerate()
     {
         let set = &data_sets(name, Size::Full)[0];
-        let (c, config) = (&set.candles, configs()[i].1);
+        let c = &set.candles;
         let n = c.len();
         let mut rng = Rng::new(500 + i as u64);
         let strategies = strategies_for(c, 150, 30, 500 + i as u64);
         let windows = random_windows(&mut rng, n - 1, 25);
-        for window in windows {
+        for (w, window) in windows.into_iter().enumerate() {
+            let config = configs(c)[(i + w) % CONFIGS].1;
             let changed = change_future(c, window.end - 1, rng.next_u64());
             assert_ne!(c.close()[window.end], changed.close()[window.end]);
+            assert_ne!(
+                c.nights().unwrap()[window.end],
+                changed.nights().unwrap()[window.end]
+            );
             // The same window with the changed candles in it: this must see the change.
             let longer = window.start..n;
             for s in &strategies {

@@ -21,7 +21,7 @@ mod common;
 
 use common::{
     atr_series, change_fill_candle, change_future, configs, data_sets, dense_strategies, json,
-    truncate, Rng, Scale, Size,
+    keep_nights, truncate, Rng, Scale, Size,
 };
 use fvbe_engine::{
     random, run_detail, Candles, Config, Detail, ExitReason, Level, Side, Strategy, Trade,
@@ -314,7 +314,8 @@ fn check_entry_levels(
             if at != trade.exit_index || reason != trade.exit_reason {
                 return Err(format!("the first hit is {reason:?} at {at}: {}", show()));
             }
-            let fill = market * (1.0 - dir * config.slippage_bps / 10_000.0);
+            let fill =
+                market * (1.0 - dir * config.slippage_bps / 10_000.0) - dir * config.spread / 2.0;
             if (fill - trade.exit_price).abs() > 1e-9 * fill.abs() {
                 return Err(format!("exit price should be {fill}: {}", show()));
             }
@@ -483,9 +484,9 @@ fn check_sets(
     let mut tally = Tally::default();
     let mut violations = Vec::new();
     let started = std::time::Instant::now();
-    let cfgs = configs();
     for (si, set) in sets.iter().enumerate() {
         let seed = 11_000 + si as u64;
+        let cfgs = configs(&set.candles);
         let scale = Scale::of(&set.candles);
         let mut strategies = dense_strategies(&scale, plan.dense, seed);
         strategies.extend(random::strategies(plan.ladders, seed));
@@ -626,7 +627,7 @@ fn closes_from_the_future(c: &Candles) -> Candles {
     let close: Vec<f64> = (0..n).map(|t| c.close()[(t + 1).min(n - 1)]).collect();
     let high = (0..n).map(|t| c.high()[t].max(close[t])).collect();
     let low = (0..n).map(|t| c.low()[t].min(close[t])).collect();
-    Candles::new(
+    let changed = Candles::new(
         c.time().to_vec(),
         c.open().to_vec(),
         high,
@@ -634,7 +635,8 @@ fn closes_from_the_future(c: &Candles) -> Candles {
         close,
         c.volume().to_vec(),
     )
-    .expect("valid candles")
+    .expect("valid candles");
+    keep_nights(changed, c)
 }
 
 /// A copy where the high and the low of each candle are those of the next one: a rule that
@@ -648,7 +650,7 @@ fn range_of_the_fill_candle(c: &Candles) -> Candles {
     let low = (0..n)
         .map(|t| c.low()[next(t)].min(c.open()[t]).min(c.close()[t]))
         .collect();
-    Candles::new(
+    let changed = Candles::new(
         c.time().to_vec(),
         c.open().to_vec(),
         high,
@@ -656,7 +658,8 @@ fn range_of_the_fill_candle(c: &Candles) -> Candles {
         c.close().to_vec(),
         c.volume().to_vec(),
     )
-    .expect("valid candles")
+    .expect("valid candles");
+    keep_nights(changed, c)
 }
 
 fn cheat_closes(c: &Candles, s: &Strategy, cfg: &Config) -> Detail {
@@ -679,13 +682,15 @@ fn refill(t: &Trade, entry_fill: f64, exit_fill: f64, cfg: &Config) -> Trade {
     let dir = if t.side == Side::Long { 1.0 } else { -1.0 };
     let fee = cfg.fee_bps / 10_000.0;
     let units = cfg.trade_value / entry_fill;
-    let fees = units * entry_fill * fee + units * exit_fill * fee;
+    let fees = units * (entry_fill * fee + exit_fill * fee + 2.0 * cfg.commission_per_unit);
+    let swap = t.swap / t.units * units;
     Trade {
         entry_price: entry_fill,
         exit_price: exit_fill,
         units,
         fees,
-        profit: units * (exit_fill - entry_fill) * dir - fees,
+        swap,
+        profit: units * (exit_fill - entry_fill) * dir - fees + swap,
         ..*t
     }
 }
@@ -698,8 +703,8 @@ fn cheat_fill_at_the_extreme(c: &Candles, s: &Strategy, cfg: &Config) -> Detail 
     for t in &mut d.trades {
         let e = t.entry_index;
         let entry_fill = match t.side {
-            Side::Long => c.low()[e] * (1.0 + slip),
-            Side::Short => c.high()[e] * (1.0 - slip),
+            Side::Long => c.low()[e] * (1.0 + slip) + cfg.spread / 2.0,
+            Side::Short => c.high()[e] * (1.0 - slip) - cfg.spread / 2.0,
         };
         *t = refill(t, entry_fill, t.exit_price, cfg);
     }
@@ -728,7 +733,7 @@ fn cheat_atr_of_the_entry_candle(c: &Candles, s: &Strategy, cfg: &Config) -> Det
         let dir = if t.side == Side::Long { 1.0 } else { -1.0 };
         let (base, x) = (c.open()[t.entry_index], t.exit_index);
         // A gap exit is filled at the open: the level does not matter.
-        let market = t.exit_price / (1.0 - dir * slip);
+        let market = (t.exit_price + dir * cfg.spread / 2.0) / (1.0 - dir * slip);
         if (market - c.open()[x]).abs() <= 1e-9 * market {
             continue;
         }
@@ -739,7 +744,8 @@ fn cheat_atr_of_the_entry_candle(c: &Candles, s: &Strategy, cfg: &Config) -> Det
             base + dir * distance
         };
         if level.is_finite() && level > 0.0 {
-            *t = refill(t, t.entry_price, level * (1.0 - dir * slip), cfg);
+            let fill = level * (1.0 - dir * slip) - dir * cfg.spread / 2.0;
+            *t = refill(t, t.entry_price, fill, cfg);
         }
     }
     d
@@ -770,9 +776,9 @@ fn the_checker_rejects_runners_that_look_ahead() {
     let mut first_rejection: [Option<String>; 5] = Default::default();
     let mut cases = 0u64;
     let mut honest = Tally::default();
-    let cfgs = configs();
     for name in ["synthetic", "gappy", "volatile", "coarse"] {
         for set in data_sets(name, Size::Small) {
+            let cfgs = configs(&set.candles);
             let scale = Scale::of(&set.candles);
             let strategies = dense_strategies(&scale, 150, 5_000);
             for (i, strategy) in strategies.iter().enumerate() {

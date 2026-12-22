@@ -106,20 +106,31 @@ window, use the candles per year of that window, with the formula of SPEC sectio
 
 ## Costs
 
-`fee_bps` and `slippage_bps` are charged **on each fill**. The defaults (5 and 2) make about 14 bps per
-round trip; set them for the instrument. There is no spread parameter, so add half the spread:
+All the costs are fields of `Config`. The formulas are in SPEC section 4.
 
-`slippage_bps = 10000 * (half_spread / price) + expected slippage in bps`
+| Field | Unit | Default |
+|---|---|---|
+| `fee_bps`, `slippage_bps` | basis points, **on each fill** | 5 and 2: about 14 bps per round trip |
+| `spread` | full spread in price units; each fill pays half | 0 |
+| `commission_per_unit` | cash for one unit, on each fill | 0 |
+| `swap_long`, `swap_short` | cash for one unit and one night; negative is a cost | 0 |
 
-A spread fixed in cash is a different number of bps at different price levels. Over a long history with a
-large price change, set `Config` per sub-period, using that sub-period's typical price. One
-`run_batch_windows` call has one `Config`, so this needs one call per sub-period, each with one window.
+- Set all of them for the instrument. For a broker with a spread and a commission, set `fee_bps` to 0. Use
+  `slippage_bps` only for the slippage: do not add the spread to it.
+- The candle prices must be the middle price. If the data has bid prices, add half the spread to them first.
+- One unit is one unit of the price: for gold, one ounce. A commission of 7 for each side of a lot of 100
+  ounces is `commission_per_unit = 0.07`.
+- `spread` is fixed in price, so one `Config` is correct for a long history with a large price change, if the
+  broker's spread did not change.
+- The swap needs `candles.with_nights(nights)`. Calculate `nights` from the rules of the broker: the hour of the
+  roll, daylight saving time and the triple day. A swap without `nights` is an error.
+- A spread that makes a sell fill at 0 or less is an error.
 
 ## Not modelled
 
 | Missing | What to do |
 |---|---|
-| Overnight financing | Subtract it from the trades of `run_detail`; report holding times |
+| Swap rates that change with time | One `Config` has one rate per side. Use a run per sub-period, or the worst rate |
 | Spread that varies by session | Use the wide value for the whole run, or a costlier second run |
 | Maximum holding time, session filter | Not available as rules. Extend the engine if they are needed |
 | Extra bar of delay (robustness check) | Needs an engine change. Until then report the check as not done |

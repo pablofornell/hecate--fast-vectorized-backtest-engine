@@ -13,7 +13,9 @@ Runs all strategies and prints the best ones. --sort is one of: net_profit, max_
 max_drawdown_pct, sharpe, profit_factor, win_rate, trades. Best first (the drawdowns:
 smallest first). A strategy without a value (None) comes last, except for profit_factor:
 trades without a loss are infinite and come first.
---config is JSON with any of: initial_capital, trade_value, fee_bps, slippage_bps.
+--config is JSON with any of: initial_capital, trade_value, fee_bps, slippage_bps, spread,
+commission_per_unit. The library also has swap_long and swap_short, but a swap needs the
+nights of the candles and a CSV file has none: here a swap that is not 0 is an error.
 ";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -399,6 +401,13 @@ mod tests {
             .contains("cfg-config.json"));
         std::fs::write(&cfg.0, r#"{"fee_bps": -1}"#).unwrap();
         assert!(go(&["--config", &cfg.0]).unwrap_err().contains("fee"));
+        for costs in [r#"{"spread": 0.1}"#, r#"{"commission_per_unit": 0.1}"#] {
+            std::fs::write(&cfg.0, costs).unwrap();
+            assert_ne!(table(&cheap), table(&go(&["--config", &cfg.0]).unwrap()));
+        }
+        // A CSV file has no swap nights.
+        std::fs::write(&cfg.0, r#"{"swap_long": -0.1}"#).unwrap();
+        assert!(go(&["--config", &cfg.0]).unwrap_err().contains("nights"));
     }
 
     #[test]

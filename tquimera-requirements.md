@@ -1,5 +1,67 @@
 # Changes that TQuimera needs in this engine
 
+| Request | Status |
+|---|---|
+| 2. Broker costs: fixed spread, commission per unit, overnight swap | done |
+| 1. Trading windows | done in `6936cad` |
+
+# Request 2: broker costs (done)
+
+Written on 2026-12-22 for commit `6936cad`.
+
+`Config` has only `fee_bps` and `slippage_bps`. Brokers charge gold in other ways:
+
+| Cost | Today | Problem |
+|---|---|---|
+| Spread | not available | It is fixed in price. In basis points it changes with the price: 0.30 USD is 2.5 bps at 1,200 and 0.67 bps at 4,500 |
+| Commission per lot | not available | It is cash per ounce, not a share of the value |
+| Overnight swap | not available | It depends on the nights in the trade. It changes the equity curve, so drawdown and Sharpe cannot be corrected later |
+| Slippage | `slippage_bps` | no change needed |
+
+## Required change
+
+Four new fields in `Config`, all 0 by default, and one optional column in `Candles`:
+
+```rust
+pub spread: f64,               // full spread, in price units
+pub commission_per_unit: f64,  // cash for one unit, for each fill
+pub swap_long: f64,            // cash for one unit and one night; negative is a cost
+pub swap_short: f64,
+
+impl Candles {
+    /// nights[t]: swap nights between candle t-1 and candle t (0, 1 or 3). nights[0] is 0.
+    pub fn with_nights(self, nights: Vec<u8>) -> Result<Self, Error>;
+}
+```
+
+TQuimera calculates `nights`, because the hour of the roll, daylight saving time and the triple day are rules of the
+broker. The engine only adds.
+
+1. **Spread.** The candle prices are the middle price. `slip = slippage_bps / 10000`. A buy fills at
+   `market * (1 + slip) + spread / 2`. A sell fills at `market * (1 - slip) - spread / 2`. Stops and targets are touched by
+   the candle prices, as today, and their base stays `open[entry_index]`.
+2. **Commission.** The fee of each fill is `units * fill * fee + units * commission_per_unit`.
+3. **Swap.** A position that is open at the close of `t-1` receives `units * swap * nights[t]` at the open of `t`, also if it
+   exits in candle `t`. A position that enters at the open of `t` does not. `equity[t]` includes the swap up to `t`, and
+   `profit` includes all of it. `Trade` gets a field `swap`.
+4. **Windows.** Only the nights inside the trade count, so a window needs no special rule.
+5. **Checks.** All the values are finite. Spread and commission are 0 or more. A swap that is not 0 with no `nights` column is
+   an error: it must not be 0 in silence. A sell fill must stay above 0, so `spread / 2` must be less than the lowest low
+   after slippage.
+
+## Acceptance tests
+
+- With the four values at 0, all results are the same bits as today.
+- Hand-made trades, long and short: spread only, commission only, swap over 1 and 3 nights, exit in the candle of the roll,
+  entry in the candle of the roll, stop and target.
+- The fast engine and the reference agree on random strategies, costs, nights and windows.
+- `run_detail_window` and `run_batch_windows` give the same metrics.
+- A change of the candles or nights from `e` onward does not change the window `s..e`.
+
+Change `docs/SPEC.md`, the fast engine and the reference together, and the section "Costs" of `docs/GENETIC-SEARCH.md`.
+
+# Request 1: trading windows (done)
+
 Written on 2026-12-22 for commit `328431c`. TQuimera development is stopped until these changes are ready.
 
 **The strategy format needs no change.** The engine needs one change: **trading windows**.

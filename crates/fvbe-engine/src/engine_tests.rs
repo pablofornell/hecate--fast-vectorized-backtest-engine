@@ -9,6 +9,10 @@ const FREE: Config = Config {
     trade_value: 1_000.0,
     fee_bps: 0.0,
     slippage_bps: 0.0,
+    spread: 0.0,
+    commission_per_unit: 0.0,
+    swap_long: 0.0,
+    swap_short: 0.0,
 };
 const FLAT: [f64; 4] = [10.0, 10.5, 9.5, 10.0];
 const STOP: Option<Level> = Some(Level::Percent { value: 10.0 });

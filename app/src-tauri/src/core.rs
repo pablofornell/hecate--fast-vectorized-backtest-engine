@@ -807,7 +807,8 @@ fn trade_row(candles: &Candles, config: &Config, trade: Trade) -> TradeRow {
         Side::Short => -1.0,
     };
     let open = candles.open()[trade.exit_index];
-    let open_fill = open * (1.0 - direction * config.slippage_bps / 10_000.0);
+    let open_fill =
+        open * (1.0 - direction * config.slippage_bps / 10_000.0) - direction * config.spread / 2.0;
     TradeRow {
         entry_time: candles.time()[trade.entry_index],
         exit_time: candles.time()[trade.exit_index],
@@ -1297,7 +1298,7 @@ mod tests {
     #[test]
     fn trades_have_the_times_and_the_gap_of_their_candles() {
         // Long at the open of candle 1 (100). The stop is at 98.
-        let run = |open: Vec<f64>, low: Vec<f64>| {
+        let run = |open: Vec<f64>, low: Vec<f64>, long: bool, spread: f64| {
             let n = open.len();
             // A weekend between the candles 1 and 2.
             let time = (0..n as i64).map(|i| i * 10 + i64::from(i >= 2) * 1_000);
@@ -1308,12 +1309,27 @@ mod tests {
             let job = DetailJob {
                 id: 0,
                 candles: Arc::new(candles),
-                strategy: strategy("s", true, false),
-                config: Config::default(),
+                strategy: strategy("s", long, !long),
+                config: Config {
+                    spread,
+                    ..Config::default()
+                },
             };
             job.run().expect("detail")
         };
-        let gap = run(vec![100.0, 100.0, 90.0, 90.0], vec![99.0, 99.0, 89.0, 89.0]);
+        // The spread is in the fill of a gap: a sell for the long, a buy for the short.
+        for (long, price) in [(true, 90.0), (false, 110.0)] {
+            let open = vec![100.0, 100.0, price, price];
+            let low = open.iter().map(|o| o - 1.0).collect();
+            let row = &run(open, low, long, 0.3).trades[0];
+            assert_eq!((row.trade.exit_index, row.gap_exit), (2, true));
+        }
+        let gap = run(
+            vec![100.0, 100.0, 90.0, 90.0],
+            vec![99.0, 99.0, 89.0, 89.0],
+            true,
+            0.0,
+        );
         let t = &gap.trades[0];
         assert_eq!((t.trade.entry_index, t.trade.exit_index), (1, 2));
         assert_eq!((t.entry_time, t.exit_time, t.gap_exit), (10, 1_020, true));
@@ -1322,7 +1338,12 @@ mod tests {
             (&json["entry_index"], &json["exit_time"], &json["gap_exit"]),
             (&1.into(), &1_020.into(), &true.into())
         );
-        let inside = run(vec![100.0, 100.0, 99.0, 90.0], vec![99.0, 99.0, 97.0, 89.0]);
+        let inside = run(
+            vec![100.0, 100.0, 99.0, 90.0],
+            vec![99.0, 99.0, 97.0, 89.0],
+            true,
+            0.0,
+        );
         let t = &inside.trades[0];
         assert_eq!((t.trade.exit_index, t.gap_exit), (2, false));
     }

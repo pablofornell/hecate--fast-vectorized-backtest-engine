@@ -31,9 +31,8 @@ pub fn run_window(
     }
     config.validate()?;
     strategy.validate()?;
+    check_costs(candles, &window, config)?;
 
-    let slip = config.slippage_bps / 10_000.0;
-    let fee = config.fee_bps / 10_000.0;
     let mut cache = Cache::default();
     let mut position: Option<Position> = None;
     let mut decision: Option<Decision> = None; // made at the close of the previous candle
@@ -44,17 +43,23 @@ pub fn run_window(
     for t in first..end {
         let open = candles.open()[t];
 
+        // 0. The nights since the last close. An entry at this open comes later: it gets none.
+        if let Some(pos) = &mut position {
+            let nights = candles.nights().map_or(0, |n| n[t]);
+            pos.swap += pos.units * swap_rate(pos.side, config) * f64::from(nights);
+        }
+
         // 1. Open: fill what was decided at the close of t-1.
         match decision.take() {
             Some(Decision::Exit) => {
                 let pos = position.take().expect("an exit decision needs a position");
-                let trade = close_position(&pos, t, open, ExitReason::Signal, slip, fee);
+                let trade = close_position(&pos, t, open, ExitReason::Signal, config);
                 closed_profit += trade.profit;
                 trades.push(trade);
             }
             Some(Decision::Enter(side)) => {
                 let rules = side_rules(strategy, side).expect("an entry needs rules");
-                position = open_position(candles, rules, side, t, config, slip, fee, &mut cache);
+                position = open_position(candles, rules, side, t, config, &mut cache);
             }
             None => {}
         }
@@ -64,7 +69,7 @@ pub fn run_window(
             if let Some((reason, market)) =
                 level_hit(pos, open, candles.high()[t], candles.low()[t])
             {
-                let trade = close_position(pos, t, market, reason, slip, fee);
+                let trade = close_position(pos, t, market, reason, config);
                 closed_profit += trade.profit;
                 trades.push(trade);
                 position = None;
@@ -86,7 +91,7 @@ pub fn run_window(
         if t == end - 1 {
             if let Some(pos) = position.take() {
                 let market = candles.close()[t];
-                let trade = close_position(&pos, t, market, ExitReason::EndOfData, slip, fee);
+                let trade = close_position(&pos, t, market, ExitReason::EndOfData, config);
                 closed_profit += trade.profit;
                 trades.push(trade);
             }
@@ -94,6 +99,7 @@ pub fn run_window(
 
         let open_result = position.as_ref().map_or(0.0, |pos| {
             pos.units * (candles.close()[t] - pos.entry_fill) * direction(pos.side) - pos.entry_fee
+                + pos.swap
         });
         equity.push(config.initial_capital + closed_profit + open_result);
     }
@@ -120,6 +126,8 @@ struct Position {
     entry_fill: f64,
     units: f64,
     entry_fee: f64,
+    /// Swap received (or paid, if negative) until now.
+    swap: f64,
     stop: Option<f64>,
     target: Option<f64>,
 }
@@ -129,6 +137,42 @@ fn direction(side: Side) -> f64 {
         Side::Long => 1.0,
         Side::Short => -1.0,
     }
+}
+
+fn swap_rate(side: Side, config: &Config) -> f64 {
+    match side {
+        Side::Long => config.swap_long,
+        Side::Short => config.swap_short,
+    }
+}
+
+/// SPEC section 4: a buy pays more than the market, a sell gets less.
+fn buy_fill(market: f64, config: &Config) -> f64 {
+    let slip = config.slippage_bps / 10_000.0;
+    market * (1.0 + slip) + config.spread / 2.0
+}
+
+fn sell_fill(market: f64, config: &Config) -> f64 {
+    let slip = config.slippage_bps / 10_000.0;
+    market * (1.0 - slip) - config.spread / 2.0
+}
+
+fn fill_fee(units: f64, fill: f64, config: &Config) -> f64 {
+    let fee = config.fee_bps / 10_000.0;
+    units * fill * fee + units * config.commission_per_unit
+}
+
+/// The two checks of SPEC section 4 that need the candles.
+fn check_costs(candles: &Candles, window: &Range<usize>, config: &Config) -> Result<(), Error> {
+    let has_swap = config.swap_long != 0.0 || config.swap_short != 0.0;
+    if has_swap && candles.nights().is_none() {
+        return Err(Error::Config("a swap without nights".into()));
+    }
+    let lows = &candles.low()[window.clone()];
+    if lows.iter().any(|&low| sell_fill(low, config) <= 0.0) {
+        return Err(Error::Config("the spread is larger than a price".into()));
+    }
+    Ok(())
 }
 
 fn side_rules(strategy: &Strategy, side: Side) -> Option<&SideRules> {
@@ -156,15 +200,12 @@ fn entry_decision(
 
 /// Fill the entry at the open of `t`. The signal candle is `t - 1`.
 /// `None` when a level needs an ATR that does not exist yet.
-#[allow(clippy::too_many_arguments)]
 fn open_position(
     candles: &Candles,
     rules: &SideRules,
     side: Side,
     t: usize,
     config: &Config,
-    slip: f64,
-    fee: f64,
     cache: &mut Cache,
 ) -> Option<Position> {
     let base = candles.open()[t];
@@ -179,10 +220,9 @@ fn open_position(
         return None;
     }
 
-    // A buy pays more than the market, a sell gets less.
     let entry_fill = match side {
-        Side::Long => base * (1.0 + slip),
-        Side::Short => base * (1.0 - slip),
+        Side::Long => buy_fill(base, config),
+        Side::Short => sell_fill(base, config),
     };
     let units = config.trade_value / entry_fill;
     Some(Position {
@@ -190,7 +230,8 @@ fn open_position(
         entry_index: t,
         entry_fill,
         units,
-        entry_fee: units * entry_fill * fee,
+        entry_fee: fill_fee(units, entry_fill, config),
+        swap: 0.0,
         // A level of 0 or less is never hit: the low is always above 0.
         stop: stop_distance.map(|d| base - dir * d),
         target: target_distance.map(|d| base + dir * d),
@@ -243,14 +284,13 @@ fn close_position(
     t: usize,
     market: f64,
     reason: ExitReason,
-    slip: f64,
-    fee: f64,
+    config: &Config,
 ) -> Trade {
     let exit_fill = match pos.side {
-        Side::Long => market * (1.0 - slip),
-        Side::Short => market * (1.0 + slip),
+        Side::Long => sell_fill(market, config),
+        Side::Short => buy_fill(market, config),
     };
-    let exit_fee = pos.units * exit_fill * fee;
+    let exit_fee = fill_fee(pos.units, exit_fill, config);
     let gross = pos.units * (exit_fill - pos.entry_fill) * direction(pos.side);
     Trade {
         side: pos.side,
@@ -260,7 +300,8 @@ fn close_position(
         exit_price: exit_fill,
         units: pos.units,
         fees: pos.entry_fee + exit_fee,
-        profit: gross - pos.entry_fee - exit_fee,
+        swap: pos.swap,
+        profit: gross - pos.entry_fee - exit_fee + pos.swap,
         exit_reason: reason,
     }
 }

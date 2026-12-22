@@ -17,7 +17,7 @@ Strategies are data (JSON), not code, so a program (for example a genetic algori
   - One instrument and one position at a time, long or short.
   - Each trade uses the same cash value.
   - A signal on a candle fills at the open of the next candle.
-  - Fees and slippage are always applied.
+  - Costs: fee and slippage in basis points, a fixed spread, a commission per unit and an overnight swap.
   - Stop loss and take profit (percent or ATR). If the stop and the target are in the same candle,
     the stop is first. A gap past a level fills at the open.
   - An opposite signal while a trade is open has no effect.
@@ -68,6 +68,8 @@ Correctness was proved before speed was measured.
 - **Window tests** (`tests/windows.rs`): the fast engine and the reference agree in random trading
   windows. The candles after a window do not change its result. A strategy without indicators gives
   the same result in a window and on the cut candles.
+- **Cost tests** (`tests/costs.rs`): hand-made trades with a spread, a commission and a swap, on both
+  engines.
 - **Scenario tests** (`tests/scenarios.rs`): hand-made cases for each rule, for example a gap past
   the stop, the stop and the target in one candle, fees, an open trade at the end.
 
@@ -109,8 +111,10 @@ cargo build --release -p fvbe-cli
 ```
 
 Use `fvbe <command> --help` to see all options. `run --config file.json` sets the costs and the
-account. The JSON can have any of `initial_capital`, `trade_value`, `fee_bps` and `slippage_bps`.
-The defaults are 10,000, 10,000, 5 and 2. The two cash values must be from 0.000001 to 1e15.
+account. The JSON can have any of `initial_capital`, `trade_value`, `fee_bps`, `slippage_bps`, `spread` and
+`commission_per_unit`. The defaults are 10,000, 10,000, 5, 2, 0 and 0. The two cash values must be from
+0.000001 to 1e15. The overnight swap is only in the library, because a CSV file has no swap nights.
+The desktop app has no fields for the spread, the commission and the swap.
 
 **CSV input:**
 - The columns are `time,open,high,low,close` and an optional `volume`.
@@ -220,9 +224,9 @@ The last full check passed with these results:
 
 | Part | Tests |
 |---|---|
-| Engine | 84 |
+| Engine | 85 |
 | Command-line tool | 28 |
-| Reference backtester and proof tests | 18 unit, 15 equivalence, 10 look-ahead, 39 scenario and 8 window tests |
+| Reference backtester and proof tests | 18 unit, 15 equivalence, 10 look-ahead, 39 scenario, 8 window and 15 cost tests |
 | App backend | 30, and 2 ignored timing tests |
 | Frontend | 271 |
 
