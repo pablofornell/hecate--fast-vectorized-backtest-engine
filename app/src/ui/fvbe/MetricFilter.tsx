@@ -83,11 +83,12 @@ export function MetricFilter(props: MetricFilterProps) {
     if (v === undefined || !dm || event.button !== 0) return;
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
     startX = event.clientX;
-    // A press near a bound moves that bound; elsewhere it starts a new range.
+    // A press near a bound moves that bound; elsewhere it starts a new range. When the other side is
+    // open, the anchor is the end of the axis: `onUp` then leaves that side open.
     const b = props.bounds;
     const near = (bound: number | undefined) => bound !== undefined && Math.abs(xAt(bound, dm, width()) - (event.clientX - host.getBoundingClientRect().left)) < 7;
-    if (b && near(b.min) && b.max !== undefined) anchor = b.max;
-    else if (b && near(b.max) && b.min !== undefined) anchor = b.min;
+    if (b && near(b.min)) anchor = b.max ?? dm[1];
+    else if (b && near(b.max)) anchor = b.min ?? dm[0];
     else anchor = v;
     setDrag([anchor, v]);
   };

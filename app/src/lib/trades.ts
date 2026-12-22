@@ -33,11 +33,17 @@ export interface TradeStats {
   best: number;
   worst: number;
   fees: number;
-  /** Mean number of candles from the entry to the exit (the entry candle counts). */
+  /** Mean number of candles that a trade held (see `heldBars`). */
   avgBars: number;
   /** Share of the candles with an open position. */
   exposure: number;
 }
+
+/**
+ * The candles that a trade held. It holds the exit candle when the exit is inside that candle or at
+ * its close, but not when it is at the open: an exit rule, or a gap past the stop or the target.
+ */
+export const heldBars = (t: Trade): number => t.exit_index - t.entry_index + (t.exit_reason === 'signal' || t.gap_exit ? 0 : 1);
 
 export function tradeStats(trades: readonly Trade[], candles: number): TradeStats {
   const reasons = Object.fromEntries(EXIT_REASONS.map((r) => [r, { count: 0, net: 0 }])) as TradeStats['reasons'];
@@ -70,7 +76,7 @@ export function tradeStats(trades: readonly Trade[], candles: number): TradeStat
     best = Math.max(best, t.profit);
     worst = Math.min(worst, t.profit);
     fees += t.fees;
-    bars += t.exit_index - t.entry_index + 1;
+    bars += heldBars(t);
   }
   const n = trades.length;
   return {
@@ -105,7 +111,7 @@ export function sortTrades(trades: readonly Trade[], key: TradeSortKey, descendi
       case 'side':
         return t.side;
       case 'bars':
-        return t.exit_index - t.entry_index;
+        return heldBars(t);
       case 'profit':
         return t.profit;
       case 'return':

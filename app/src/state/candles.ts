@@ -11,6 +11,8 @@ import { failed, loading, ready, type Load } from './load';
 
 /** The most candles of one `get_candles` call, and of one window. */
 export const WINDOW = 200_000;
+/** Candles between a place that the user looks at and an inner edge of the window. */
+const MARGIN = 2_000;
 
 export interface CandleWindow {
   /** Index of the first candle of the window in the data set. */
@@ -24,6 +26,8 @@ const [win, setWin] = createSignal<Load<CandleWindow>>({ status: 'idle' });
 export const candleWindow = win;
 let key = '';
 let generation = 0;
+/** The window that loads now. */
+let loadingRange: [number, number] = [0, 0];
 
 /** The window `[from, to)` that holds `center` for a data set of `total` candles. */
 export function windowAround(center: number, total: number, size = WINDOW): [number, number] {
@@ -32,21 +36,23 @@ export function windowAround(center: number, total: number, size = WINDOW): [num
   return [from, from + size];
 }
 
-/** Makes sure that the window holds the candle `center`. `dataKey` changes with the data set. */
-export async function ensureCandles(dataKey: string, total: number, center: number): Promise<void> {
+/**
+ * Makes sure that the window holds the candles `first` to `last`, for example the entry and the exit
+ * of a trade. A trade that is longer than a window shows from its entry. `dataKey` changes with the
+ * data set.
+ */
+export async function ensureCandles(dataKey: string, total: number, first: number, last = first): Promise<void> {
+  const until = Math.min(last, first + WINDOW - 2 * MARGIN - 1);
+  // Near an inner edge of the window a new window is worth it; at the ends of the data it is not.
+  const holds = (from: number, to: number) => (from === 0 || first >= from + MARGIN) && (to >= total || until < to - MARGIN);
   const now = win();
-  if (key === dataKey && now.status === 'ready') {
-    const w = now.value;
-    const end = w.from + w.slice.time.length;
-    // Near an inner edge of the window a new window is worth it; at the ends of the data it is not.
-    const margin = total > WINDOW ? 2_000 : 0;
-    const lowOk = w.from === 0 ? center >= 0 : center >= w.from + margin;
-    const highOk = end >= total ? center < total : center < end - margin;
-    if (lowOk && highOk) return;
+  if (key === dataKey) {
+    if (now.status === 'ready' && holds(now.value.from, now.value.from + now.value.slice.time.length)) return;
+    if (now.status === 'loading' && holds(...loadingRange)) return;
   }
-  if (key === dataKey && now.status === 'loading') return;
   key = dataKey;
-  const [from, to] = windowAround(center, total);
+  const [from, to] = windowAround((first + until) / 2, total);
+  loadingRange = [from, to];
   const gen = ++generation;
   setWin(loading(total > WINDOW ? `Loading candles ${from.toLocaleString('en-US')} to ${to.toLocaleString('en-US')}` : 'Loading the candles'));
   try {
@@ -92,7 +98,39 @@ export async function ensurePreview(dataKey: string, total: number): Promise<voi
   }
 }
 
+const [allTimes, setAllTimes] = createSignal<Load<Float64Array>>({ status: 'idle' });
+let timesKey = '';
+let timesGeneration = 0;
+
+/**
+ * Loads the time of every candle, once for a data set. The equity curve covers all the candles, and
+ * only their real times are right after a weekend or a session break. A data set that fits in one
+ * window needs no request: the window has the times.
+ */
+export async function ensureTimes(dataKey: string, total: number): Promise<void> {
+  if (total <= WINDOW || (timesKey === dataKey && allTimes().status !== 'error')) return;
+  timesKey = dataKey;
+  const gen = ++timesGeneration;
+  setAllTimes(loading('Loading the candle times'));
+  try {
+    const times = await api.getTimes();
+    if (gen === timesGeneration) setAllTimes(ready(times));
+  } catch (e) {
+    if (gen === timesGeneration) setAllTimes(failed(api.errorText(e)));
+  }
+}
+
+/** The time of every candle of a data set of `total` candles, in ms. */
+export function candleTimes(total: number): Load<ArrayLike<number>> {
+  if (total > WINDOW) return allTimes();
+  const w = win();
+  return w.status === 'ready' ? ready(w.value.slice.time) : w;
+}
+
 export function clearCandles() {
+  timesGeneration++;
+  timesKey = '';
+  setAllTimes({ status: 'idle' });
   generation++;
   key = '';
   setWin({ status: 'idle' });

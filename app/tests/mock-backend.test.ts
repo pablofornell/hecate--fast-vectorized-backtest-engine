@@ -25,6 +25,18 @@ describe('mock backend', () => {
     expect(past).toMatchObject({ matched: 30, offset: 50, rows: [] });
   });
 
+  it('gives each trade the times of its candles', async () => {
+    const { trades } = await handle('open_strategy', { id: 0 });
+    const { time, open } = await handle('get_candles', { from: 0, to: 2_000 });
+    expect(trades.length).toBeGreaterThan(0);
+    const slip = (await handle('default_config', {})).slippage_bps / 10_000;
+    for (const t of trades) {
+      expect([t.entry_time, t.exit_time]).toEqual([time[t.entry_index], time[t.exit_index]]);
+      const atOpen = t.exit_price === open[t.exit_index] * (1 - (t.side === 'long' ? 1 : -1) * slip);
+      expect(t.gap_exit).toBe(atOpen && (t.exit_reason === 'stop' || t.exit_reason === 'target'));
+    }
+  });
+
   it('stops a run that is cancelled after its last strategy, in the stretch of `runms`', async () => {
     // One strategy: the first frame computes all of it, so the cancel comes in the stretch after it.
     await handle('generate_strategies', { count: 1, seed: 1 });

@@ -285,7 +285,18 @@ export function EquityChart(props: EquityChartProps) {
     schedule();
   });
 
-  // A selected drawdown fills the large chart. The button Fit goes back to the whole run.
+  // The button Fit shows the whole run.
+  createEffect(
+    on(
+      view.fit,
+      () => {
+        h?.chart.fitAll(rows);
+      },
+      { defer: true },
+    ),
+  );
+
+  // A selected drawdown fills the large chart.
   if (full) {
     const firstSecs = data.times[0] ?? 0;
     createEffect(() => {
@@ -297,15 +308,6 @@ export function EquityChart(props: EquityChartProps) {
       const [from, to] = episodeView(episode, firstSecs, lastSecs);
       h.chart.setVisibleTimeRange(from, to);
     });
-    createEffect(
-      on(
-        view.fit,
-        () => {
-          h?.chart.fitAll(rows);
-        },
-        { defer: true },
-      ),
-    );
   }
 
   // The crosshair of the price chart.

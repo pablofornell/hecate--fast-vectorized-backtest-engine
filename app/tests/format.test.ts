@@ -33,8 +33,12 @@ describe('format', () => {
     expect(bps(5)).toBe('5 bps (0.05%)');
     expect(plural(1, 'trade')).toBe('1 trade');
     expect(plural(2, 'trade')).toBe('2 trades');
-    expect(price(101.2)).toBe('101.20');
-    expect(price(0.00123)).toBe('0.001230');
+    expect(price(101.2, 2)).toBe('101.20');
+    expect(price(1.0854, 5)).toBe('1.08540');
+    expect(price(0.0000001234, 10)).toBe('0.0000001234');
+    expect(interval(90 * 60_000)).toBe('90 min');
+    expect(interval(36 * 3_600_000)).toBe('36 h');
+    expect(interval(10_000)).toBe('10 s');
   });
 });
 

@@ -46,11 +46,8 @@ export function bigCount(value: number): string {
   return count(value);
 }
 
-/** A price with decimals that suit its size. */
-export function price(value: number): string {
-  const a = Math.abs(value);
-  return num(value, a >= 1000 ? 2 : a >= 1 ? 2 : a >= 0.01 ? 4 : 6);
-}
+/** A price with the decimals of its data set (`DataInfo.priceDecimals`). */
+export const price = (value: number, decimals: number): string => num(value, decimals);
 
 /** The length of a candle: `1 h`, `15 min`, `1 d`. */
 export function interval(ms: number): string {

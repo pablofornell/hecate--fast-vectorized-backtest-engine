@@ -10,6 +10,15 @@ describe('inputs', () => {
     expect(errorOf('1', RULES.candles)).toBeDefined();
     expect(errorOf('2.5', RULES.count)).toBeDefined();
     expect(errorOf('abc', RULES.seed)).toBeDefined();
+    expect(cleanNumber('-1,234,567.5')).toBe('-1234567.5');
+  });
+  it('never reads a decimal comma as a thousands separator', () => {
+    for (const text of ['2,5', '0,75', '0,500', '10.000,50', '1,2345', '1000,000', '1,00,000', ',5', '5,', '10 000,5']) {
+      expect(errorOf(text, RULES.capital), text).toMatch(/point for decimals/);
+      expect(Number(cleanNumber(text)), text).toBeNaN();
+    }
+    const r = parseConfig({ initial_capital: '10,000.50', trade_value: '10000', fee_bps: '2,5', slippage_bps: '2' });
+    expect(r).toMatchObject({ ok: false, field: 'fee_bps' });
   });
   it('reads the config and names the first bad field', () => {
     expect(parseConfig({ initial_capital: '10,000', trade_value: '10000', fee_bps: '5', slippage_bps: '2' })).toEqual({

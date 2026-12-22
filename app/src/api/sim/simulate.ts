@@ -151,6 +151,9 @@ export function simulate(c: Candles, s: MockStrategy, cfg: Config, seed: number,
           fees: entryFee + exitFee,
           profit,
           exit_reason: reason,
+          entry_time: c.time[e],
+          exit_time: c.time[x],
+          gap_exit: (reason === 'stop' || reason === 'target') && market === o,
         });
         eq = cap + closed;
       } else {

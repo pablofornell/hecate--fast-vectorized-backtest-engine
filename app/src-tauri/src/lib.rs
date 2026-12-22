@@ -61,6 +61,13 @@ async fn get_candles(
     core::candle_slice(&candles, from, to)
 }
 
+/// Raw bytes, not JSON: see `core::time_bytes`.
+#[tauri::command]
+async fn get_times(state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+    let candles = state.store().candles()?;
+    blocking(move || Ok(tauri::ipc::Response::new(core::time_bytes(&candles)))).await
+}
+
 #[tauri::command]
 async fn generate_strategies(
     state: State<'_, AppState>,
@@ -153,6 +160,7 @@ pub fn run() {
             load_data,
             generate_data,
             get_candles,
+            get_times,
             generate_strategies,
             load_strategies,
             save_strategies,

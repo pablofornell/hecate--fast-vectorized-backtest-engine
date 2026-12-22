@@ -8,7 +8,7 @@ import * as api from '../api/client';
 import type { Config, DataInfo, RunProgress, RunSummary, StrategyDetail, StrategySetInfo } from '../api/types';
 import { count, jobSize, plural } from '../lib/format';
 import { toast } from '../ui/components/Toast';
-import { clearCandles } from './candles';
+import { clearCandles, ensureTimes } from './candles';
 import { configText, cleanNumber, parseConfig, type ConfigText } from './inputs';
 import { hint, type View } from './keys';
 import { failed, idle, loading, ready, valueOf, type Load } from './load';
@@ -21,8 +21,11 @@ import {
   loadBaseStats,
   loadCrossStats,
   loadMap,
+  matchedCount,
   matchedIds,
   resetTable,
+  tableError,
+  tableStatus,
 } from './results';
 
 // ---- view ----
@@ -500,6 +503,9 @@ async function loadDetail(id: number, index?: number) {
     setDetailIndex(index);
     setDetail(loading('Running the strategy again with trades and equity'));
   });
+  // At the same time as the strategy, so the equity chart does not wait for it.
+  const info = valueOf(data());
+  if (info) void ensureTimes(dataKey(), info.candles);
   try {
     const d = await api.openStrategy(id);
     if (gen === detailGeneration) setDetail(ready(d));
@@ -515,7 +521,14 @@ export async function step(delta: 1 | -1) {
   const target = index + delta;
   if (target < 0) return toast('info', 'This is the first strategy in the order.');
   const row = await fetchRow(target);
-  if (!row) return toast('info', 'This is the last strategy in the order.');
+  if (!row) {
+    // The count is known only when the table is ready: after a failed load it comes with the page.
+    if (tableStatus() === 'ready' && target >= matchedCount()) return toast('info', 'This is the last strategy in the order.');
+    // No row and no error: the order changed meanwhile, so the step means nothing now.
+    const message = tableError();
+    if (message) toast('error', `The strategy did not open: ${message}`);
+    return;
+  }
   void openStrategy(row.id, target);
 }
 

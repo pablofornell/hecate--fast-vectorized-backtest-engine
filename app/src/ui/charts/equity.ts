@@ -37,7 +37,7 @@ export class EquityView {
   /** The drawdown that the user selected in the table, as a place in the list of worst drawdowns. */
   readonly selected: Accessor<number | undefined>;
   readonly setSelected: Setter<number | undefined>;
-  /** A counter. The large chart fits its data when the value changes. */
+  /** A counter. The charts fit their data when the value changes. */
   readonly fit: Accessor<number>;
   readonly setFit: Setter<number>;
 
@@ -51,7 +51,7 @@ export class EquityView {
     [this.fit, this.setFit] = createSignal(0);
   }
 
-  /** Asks the large chart to show the whole run. */
+  /** Asks the charts to show the whole run. */
   fitAll() {
     this.setSelected(undefined);
     this.setFit((n) => (n + 1) >>> 0);

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../src/api/types';
 import { levelText, operandText, parseStrategy, ruleText, tokenizeJson, leafCount } from '../src/lib/rules';
-import { profitBins, sortTrades, tradeAt, tradeStats } from '../src/lib/trades';
+import { heldBars, profitBins, sortTrades, tradeAt, tradeStats } from '../src/lib/trades';
 import { drawdownEpisodes, equityRows } from '../src/lib/equity';
-import { candleMs, equitySeries } from '../src/lib/series';
+import { candleAt, equitySeries } from '../src/lib/series';
 
 const strategy = {
   name: 'S00042 EMA20 x> EMA50 +1 LS',
@@ -25,6 +25,15 @@ describe('rules', () => {
     expect(ruleText(sides[0].exit!)).toBe('Close is below Bollinger lower(20, 2)');
     expect(operandText({ kind: 'indicator', type: 'macd_line', params: { slow: 26, fast: 12 } })).toBe('MACD line(12, 26)');
     expect(sides[1].exit).toBeUndefined();
+  });
+  it('shows a value with its own digits', () => {
+    const text = (value: number) => operandText({ kind: 'value', value });
+    expect(text(2.5)).toBe('2.5');
+    expect(text(1.08543)).toBe('1.08543');
+    expect(text(0.00001)).toBe('0.00001');
+    expect(text(-0.0000001)).toBe('\u22120.0000001');
+    expect(text(0.1 + 0.2)).toBe('0.3');
+    expect(levelText({ kind: 'percent', value: 0.00004 }, 'long', 'stop')).toBe('0.00004% below the entry open');
   });
   it('places stops and targets on the right side of the entry', () => {
     expect(levelText({ kind: 'percent', value: 2 }, 'long', 'stop')).toBe('2% below the entry open');
@@ -50,6 +59,9 @@ const trade = (entry: number, exit: number, profit: number, over: Partial<Trade>
   fees: 1,
   profit,
   exit_reason: 'signal',
+  entry_time: entry * 3_600_000,
+  exit_time: exit * 3_600_000,
+  gap_exit: false,
   ...over,
 });
 
@@ -64,7 +76,17 @@ describe('trades', () => {
     expect(s.losses).toBe(1);
     expect(s.best).toBe(50);
     expect(s.worst).toBe(-30);
-    expect(s.exposure).toBeCloseTo((5 + 2 + 10) / 100);
+    expect(s.exposure).toBeCloseTo((4 + 2 + 10) / 100);
+  });
+  it('counts the exit candle only when the trade is open in it', () => {
+    expect(heldBars(trade(1, 2, 0))).toBe(1);
+    expect(heldBars(trade(1, 2, 0, { exit_reason: 'stop' }))).toBe(2);
+    expect(heldBars(trade(1, 2, 0, { exit_reason: 'target', gap_exit: true }))).toBe(1);
+    expect(heldBars(trade(1, 1, 0, { exit_reason: 'stop' }))).toBe(1);
+    expect(heldBars(trade(1, 2, 0, { exit_reason: 'end_of_data' }))).toBe(2);
+    // Four trades from one open to the next one, on 9 candles.
+    const s = tradeStats([1, 3, 5, 7].map((i) => trade(i, i + 1, 1)), 9);
+    expect([s.avgBars, s.exposure]).toEqual([1, 4 / 9]);
   });
   it('sorts and finds trades', () => {
     expect(Array.from(sortTrades(trades, 'profit', true))).toEqual([0, 2, 1]);
@@ -89,18 +111,15 @@ describe('equity', () => {
     expect(eps[1].recovery_ns).toBeNull();
   });
   it('groups a long curve and keeps the deepest drawdown', () => {
-    const src = { from: 0, times, firstTime: 0, intervalMs: 3_600_000 };
-    const rows = equitySeries(src, equity, 10_000, 3);
+    const rows = equitySeries(times, equity, 10_000, 3);
     expect(rows).toHaveLength(3);
     expect(Math.min(...rows.map((r) => r.group_min_drawdown ?? r.drawdown))).toBeCloseTo(9_450 / 10_500 - 1);
     for (let i = 1; i < rows.length; i++) expect(rows[i].ts_ns).toBeGreaterThan(rows[i - 1].ts_ns);
   });
-  it('estimates times outside the loaded window', () => {
-    const src = { from: 100, times: [5_000, 9_000], firstTime: 0, intervalMs: 10 };
-    expect(candleMs(src, 100)).toBe(5_000);
-    expect(candleMs(src, 97)).toBe(4_970);
-    // After a gap the estimate continues from the last real time, so it stays in order.
-    expect(candleMs(src, 103)).toBe(9_020);
+  it('keeps the real times after a gap, and finds the candle of a time', () => {
+    const gap = [0, 60_000, 172_800_000, 172_860_000];
+    expect(equitySeries(gap, [1, 1, 1, 1], 1).map((r) => r.ts_ns / 1e6)).toEqual(gap);
+    expect([-1, 0, 60_000, 90_000, 172_800_999, 1e12].map((ms) => candleAt(gap, ms))).toEqual([0, 0, 1, 1, 2, 3]);
   });
 });
 

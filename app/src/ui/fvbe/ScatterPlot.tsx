@@ -12,7 +12,7 @@ import type { Bounds } from '../../state/query';
 import { niceTicks } from '../charts/histogram';
 import { watchTheme, withAlpha } from '../charts/theme';
 import { observeSize } from '../lib/resize';
-import { paretoFront, PointGrid, points, robustRange } from './scatter';
+import { boxBounds, paretoFront, PointGrid, points, robustRange } from './scatter';
 
 export interface ScatterPlotProps {
   rows: readonly ResultRow[];
@@ -30,6 +30,8 @@ export interface ScatterPlotProps {
 }
 
 const M = { left: 66, right: 14, top: 12, bottom: 34 };
+/** A box this near to the edge of the plot touches it: about the radius of a point, in pixels. */
+const EDGE = 3;
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -319,9 +321,13 @@ export function ScatterPlot(props: ScatterPlotProps) {
     down = undefined;
     setBrush(undefined);
     if (b) {
-      const [xa, xb] = [xVal(Math.min(b[0], b[2])), xVal(Math.max(b[0], b[2]))];
-      const [ya, yb] = [yVal(Math.max(b[1], b[3])), yVal(Math.min(b[1], b[3]))];
-      props.onBrush({ min: round(xa), max: round(xb) }, { min: round(ya), max: round(yb) });
+      const [left, right] = [Math.min(b[0], b[2]), Math.max(b[0], b[2])];
+      const [top, bottom] = [Math.min(b[1], b[3]), Math.max(b[1], b[3])];
+      const p = plot();
+      props.onBrush(
+        boxBounds(xVal(left), xVal(right), left <= p.x + EDGE, right >= p.x + p.w - EDGE, props.xBounds),
+        boxBounds(yVal(bottom), yVal(top), bottom >= p.y + p.h - EDGE, top <= p.y + EDGE, props.yBounds),
+      );
       return;
     }
     if (!start) return;
@@ -395,5 +401,3 @@ export function ScatterPlot(props: ScatterPlotProps) {
     </div>
   );
 }
-
-const round = (v: number) => Number(v.toPrecision(4));

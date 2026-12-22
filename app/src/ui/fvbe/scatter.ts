@@ -1,6 +1,7 @@
 /** Pure logic of the strategy map: robust axis ranges, the Pareto front and a grid for the nearest point. */
 import type { MetricKey, ResultRow } from '../../api/types';
 import { METRICS } from '../../lib/metrics';
+import type { Bounds } from '../../state/query';
 
 export interface MapPoints {
   /** Index into the rows for each point (rows without a value on an axis are left out). */
@@ -71,6 +72,23 @@ export function paretoFront(p: MapPoints, xKey: MetricKey, yKey: MetricKey): num
   }
   return front.sort((a, b) => p.x[a] - p.x[b]);
 }
+
+/** Rounds to 4 digits away from the box, so that a point inside the box stays inside its bounds. */
+function roundOut(v: number, up: boolean): number {
+  if (v === 0) return 0;
+  const step = 10 ** (Math.floor(Math.log10(Math.abs(v))) - 3);
+  return Number(((up ? Math.ceil : Math.floor)(v / step) * step).toPrecision(4));
+}
+
+/**
+ * The bounds of a box from `low` to `high` on an axis. A side at the edge of the plot is open: the
+ * points on the edge have values beyond the axis (see `robustRange`), and they are in the box. The
+ * map shows only the strategies that pass the filters, so an open side keeps its bound of `active`.
+ */
+export const boxBounds = (low: number, high: number, openLow: boolean, openHigh: boolean, active?: Bounds): Bounds => ({
+  min: openLow ? active?.min : roundOut(low, false),
+  max: openHigh ? active?.max : roundOut(high, true),
+});
 
 /** A grid of the pixel positions, to find the point under the pointer fast. */
 export class PointGrid {
