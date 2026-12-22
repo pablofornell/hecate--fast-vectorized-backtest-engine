@@ -46,5 +46,14 @@ These details were open after the first version of the app. The backend (`core.r
 - **Histograms:** 40 bins from the minimum to the maximum of the finite values. When all values are
   equal, they go in bin 20. The bins are not clipped, so one very large value (for example a profit
   factor of 300) puts most strategies in the first bins; the typed bounds still work.
+- **Trades:** `open_strategy` gives each trade the open times of its entry and exit candles, because
+  the frontend has only a window of the candles of a large data set. `gap_exit` is true when a stop or
+  a target filled at the open (SPEC section 2). An exit at the open, by a gap or by a signal, does not
+  count its candle in "Bars", "Average hold" and "Time in the market".
+- **Times:** `get_times` gives the time of every candle as raw bytes (f64, little-endian), not as JSON.
+  The equity chart needs them for a data set above 200,000 candles. The frontend asks once for each
+  data set, at the same time as the first `open_strategy`.
+- **Price decimals:** `priceDecimals` is the number of decimals that shows every price of the data, at
+  least 2. For prices with calculation noise the limit is about 8 digits of the lowest price.
 - **Zoom:** the window zoom for large screens needs the capability
   `core:webview:allow-set-webview-zoom`.
