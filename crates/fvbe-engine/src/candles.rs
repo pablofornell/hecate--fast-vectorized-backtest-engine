@@ -1,0 +1,116 @@
+use crate::Error;
+
+/// OHLCV history of one instrument, one column per field. Always valid: the
+/// only way to make one is [`Candles::new`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candles {
+    time: Vec<i64>,
+    open: Vec<f64>,
+    high: Vec<f64>,
+    low: Vec<f64>,
+    close: Vec<f64>,
+    volume: Vec<f64>,
+}
+
+impl Candles {
+    /// `time` is the open time of each candle, in Unix milliseconds.
+    pub fn new(
+        time: Vec<i64>,
+        open: Vec<f64>,
+        high: Vec<f64>,
+        low: Vec<f64>,
+        close: Vec<f64>,
+        volume: Vec<f64>,
+    ) -> Result<Self, Error> {
+        let n = time.len();
+        if n < 2 {
+            return Err(Error::Candles("at least 2 candles are necessary".into()));
+        }
+        if [&open, &high, &low, &close, &volume]
+            .iter()
+            .any(|c| c.len() != n)
+        {
+            return Err(Error::Candles("the columns have different lengths".into()));
+        }
+        for i in 0..n {
+            let (o, h, l, c, v) = (open[i], high[i], low[i], close[i], volume[i]);
+            let bad = |m: &str| Err(Error::Candles(format!("candle {i}: {m}")));
+            if ![o, h, l, c, v].iter().all(|x| x.is_finite()) {
+                return bad("a value is not a finite number");
+            }
+            if l <= 0.0 {
+                return bad("prices must be more than 0");
+            }
+            if h < o.max(c) || l > o.min(c) {
+                return bad("open and close must be between low and high");
+            }
+            if v < 0.0 {
+                return bad("the volume is negative");
+            }
+            if i > 0 && time[i] <= time[i - 1] {
+                return bad("the time must increase");
+            }
+        }
+        Ok(Self {
+            time,
+            open,
+            high,
+            low,
+            close,
+            volume,
+        })
+    }
+
+    #[allow(clippy::len_without_is_empty)] // never empty
+    pub fn len(&self) -> usize {
+        self.time.len()
+    }
+    pub fn time(&self) -> &[i64] {
+        &self.time
+    }
+    pub fn open(&self) -> &[f64] {
+        &self.open
+    }
+    pub fn high(&self) -> &[f64] {
+        &self.high
+    }
+    pub fn low(&self) -> &[f64] {
+        &self.low
+    }
+    pub fn close(&self) -> &[f64] {
+        &self.close
+    }
+    pub fn volume(&self) -> &[f64] {
+        &self.volume
+    }
+
+    /// Average number of candles in a year of 365.25 days. It includes the
+    /// closed hours of the market, because it uses the real time span.
+    pub fn per_year(&self) -> f64 {
+        const YEAR_MS: f64 = 365.25 * 86_400_000.0;
+        let n = self.len();
+        // In f64: the difference of two i64 times can overflow.
+        let span = self.time[n - 1] as f64 - self.time[0] as f64;
+        (n - 1) as f64 * YEAR_MS / span
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_year_of_the_widest_time_span() {
+        let c = Candles::new(
+            vec![i64::MIN, i64::MAX],
+            vec![1.0; 2],
+            vec![1.0; 2],
+            vec![1.0; 2],
+            vec![1.0; 2],
+            vec![1.0; 2],
+        )
+        .expect("candles");
+        let expected = 365.25 * 86_400_000.0 / 2f64.powi(64);
+        assert!((c.per_year() / expected - 1.0).abs() < 1e-12);
+    }
+}
