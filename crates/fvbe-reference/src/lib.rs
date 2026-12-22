@@ -10,23 +10,38 @@ use fvbe_engine::{
     Side, SideRules, Strategy, Trade,
 };
 use indicator::{equal, value, History};
+use std::ops::Range;
 
 /// Run one strategy and return the metrics, the trades and the equity curve.
 pub fn run(candles: &Candles, strategy: &Strategy, config: &Config) -> Result<Detail, Error> {
+    run_window(candles, strategy, 0..candles.len(), config)
+}
+
+/// Run one strategy in the candles of `window` only. The indicators start at candle 0, and
+/// the trade indexes point into all the candles.
+pub fn run_window(
+    candles: &Candles,
+    strategy: &Strategy,
+    window: Range<usize>,
+    config: &Config,
+) -> Result<Detail, Error> {
+    let (first, end) = (window.start, window.end);
+    if end > candles.len() || first + 2 > end {
+        return Err(Error::Window(format!("{first}..{end}")));
+    }
     config.validate()?;
     strategy.validate()?;
 
-    let n = candles.len();
     let slip = config.slippage_bps / 10_000.0;
     let fee = config.fee_bps / 10_000.0;
     let mut cache = Cache::default();
     let mut position: Option<Position> = None;
     let mut decision: Option<Decision> = None; // made at the close of the previous candle
     let mut trades: Vec<Trade> = Vec::new();
-    let mut equity: Vec<f64> = Vec::with_capacity(n);
+    let mut equity: Vec<f64> = Vec::with_capacity(end - first);
     let mut closed_profit = 0.0;
 
-    for t in 0..n {
+    for t in first..end {
         let open = candles.open()[t];
 
         // 1. Open: fill what was decided at the close of t-1.
@@ -57,7 +72,7 @@ pub fn run(candles: &Candles, strategy: &Strategy, config: &Config) -> Result<De
         }
 
         // 3. Close: decide for the next open. Entries only without a position.
-        if t + 1 < n {
+        if t + 1 < end {
             decision = match &position {
                 Some(pos) => side_rules(strategy, pos.side)
                     .and_then(|r| r.exit.as_ref())
@@ -67,8 +82,8 @@ pub fn run(candles: &Candles, strategy: &Strategy, config: &Config) -> Result<De
             };
         }
 
-        // 4. The last candle closes the position.
-        if t == n - 1 {
+        // 4. The last candle of the window closes the position.
+        if t == end - 1 {
             if let Some(pos) = position.take() {
                 let market = candles.close()[t];
                 let trade = close_position(&pos, t, market, ExitReason::EndOfData, slip, fee);
@@ -83,7 +98,10 @@ pub fn run(candles: &Candles, strategy: &Strategy, config: &Config) -> Result<De
         equity.push(config.initial_capital + closed_profit + open_result);
     }
 
-    let metrics = metrics::metrics(&trades, &equity, config.initial_capital, candles.per_year());
+    // Candles in a year of 365.25 days, from the times of the window.
+    let span_ms = candles.time()[end - 1] as f64 - candles.time()[first] as f64;
+    let per_year = (end - first - 1) as f64 * (365.25 * 86_400_000.0) / span_ms;
+    let metrics = metrics::metrics(&trades, &equity, config.initial_capital, per_year);
     Ok(Detail {
         metrics,
         trades,

@@ -9,6 +9,7 @@ pub enum Error {
         name: String,
         reason: String,
     },
+    Window(String),
     /// The indicators of the batch need more memory than permitted.
     Memory {
         needed: usize,
@@ -22,6 +23,7 @@ impl fmt::Display for Error {
         match self {
             Error::Candles(m) => write!(f, "invalid candles: {m}"),
             Error::Config(m) => write!(f, "invalid configuration: {m}"),
+            Error::Window(m) => write!(f, "invalid window: {m}"),
             Error::Strategy { name, reason } => write!(f, "invalid strategy \"{name}\": {reason}"),
             Error::Memory { needed, limit } => write!(
                 f,

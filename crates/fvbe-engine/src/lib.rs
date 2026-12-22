@@ -18,7 +18,7 @@ mod testing;
 pub use candles::Candles;
 pub use config::Config;
 pub use control::Control;
-pub use engine::{run_batch, run_detail};
+pub use engine::{run_batch, run_batch_windows, run_detail, run_detail_window};
 pub use error::Error;
 pub use result::{Detail, ExitReason, Metrics, Side, Trade};
 pub use strategy::{Indicator, Level, Op, Operand, PriceField, Rule, SideRules, Strategy};

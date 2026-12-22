@@ -2,6 +2,7 @@ use crate::indicators::{groups, Indicators};
 use crate::simulate::{simulate, Discard, Sink};
 use crate::{Candles, Config, Control, Detail, Error, Metrics, Strategy, Trade};
 use rayon::prelude::*;
+use std::ops::Range;
 
 /// Tests many strategies on the same candles. The results have the order of
 /// the input and do not depend on the number of threads.
@@ -11,29 +12,99 @@ pub fn run_batch(
     config: &Config,
     control: &Control,
 ) -> Result<Vec<Metrics>, Error> {
+    batch(
+        candles,
+        strategies,
+        config,
+        control,
+        |strategy, indicators| {
+            let all = 0..candles.len();
+            simulate(candles, all, strategy, indicators, config, &mut Discard)
+        },
+    )
+}
+
+/// Tests each strategy in each window of the candles: `result[strategy][window]`.
+/// The indicators use all the candles from index 0, but each window is a separate
+/// simulation, with its own capital and metrics (SPEC section 9).
+pub fn run_batch_windows(
+    candles: &Candles,
+    strategies: &[Strategy],
+    windows: &[Range<usize>],
+    config: &Config,
+    control: &Control,
+) -> Result<Vec<Vec<Metrics>>, Error> {
+    if windows.is_empty() {
+        return Err(Error::Window("the list of windows is empty".into()));
+    }
+    windows.iter().try_for_each(|w| check_window(candles, w))?;
+    batch(
+        candles,
+        strategies,
+        config,
+        control,
+        |strategy, indicators| {
+            windows
+                .iter()
+                .map(|w| {
+                    simulate(
+                        candles,
+                        w.clone(),
+                        strategy,
+                        indicators,
+                        config,
+                        &mut Discard,
+                    )
+                })
+                .collect()
+        },
+    )
+}
+
+/// Calculates the indicators and calls `run` one time for each strategy.
+fn batch<T: Send>(
+    candles: &Candles,
+    strategies: &[Strategy],
+    config: &Config,
+    control: &Control,
+    run: impl Fn(&Strategy, &Indicators) -> T + Sync,
+) -> Result<Vec<T>, Error> {
     config.validate()?;
     strategies.iter().try_for_each(Strategy::validate)?;
     let mut results = Vec::with_capacity(strategies.len());
     for range in groups(strategies, candles.len(), control.max_indicator_bytes)? {
         let group = &strategies[range];
         let indicators = Indicators::compute(candles, group, control)?;
-        let metrics = group
+        let group_results = group
             .par_iter()
             .map(|strategy| {
                 if control.is_cancelled() {
                     return Err(Error::Cancelled);
                 }
-                let metrics = simulate(candles, strategy, &indicators, config, &mut Discard);
+                let result = run(strategy, &indicators);
                 control.finish_one();
-                Ok(metrics)
+                Ok(result)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        results.extend(metrics);
+        results.extend(group_results);
     }
     if control.is_cancelled() {
         return Err(Error::Cancelled);
     }
     Ok(results)
+}
+
+fn check_window(candles: &Candles, window: &Range<usize>) -> Result<(), Error> {
+    let (Range { start, end }, n) = (window, candles.len());
+    if window.len() < 2 {
+        let reason = format!("{start}..{end}: at least 2 candles are necessary");
+        return Err(Error::Window(reason));
+    }
+    if *end > n {
+        let reason = format!("{start}..{end}: there are only {n} candles");
+        return Err(Error::Window(reason));
+    }
+    Ok(())
 }
 
 /// The same simulation as [`run_batch`] for one strategy, with its trades and
@@ -43,6 +114,19 @@ pub fn run_detail(
     strategy: &Strategy,
     config: &Config,
 ) -> Result<Detail, Error> {
+    run_detail_window(candles, strategy, 0..candles.len(), config)
+}
+
+/// The same simulation as [`run_batch_windows`] for one strategy and one window.
+/// The trade indexes point into all the `candles`; `equity[0]` is the first
+/// candle of the window.
+pub fn run_detail_window(
+    candles: &Candles,
+    strategy: &Strategy,
+    window: Range<usize>,
+    config: &Config,
+) -> Result<Detail, Error> {
+    check_window(candles, &window)?;
     config.validate()?;
     strategy.validate()?;
     let strategies = std::slice::from_ref(strategy);
@@ -53,12 +137,14 @@ pub fn run_detail(
     )?;
     let indicators = Indicators::compute(candles, strategies, &Control::default())?;
     let mut record = Record {
+        start: window.start,
         trades: Vec::new(),
-        equity: Vec::with_capacity(candles.len()),
+        equity: Vec::with_capacity(window.len()),
         last: config.initial_capital,
     };
-    let metrics = simulate(candles, strategy, &indicators, config, &mut record);
-    record.equity.resize(candles.len(), record.last);
+    let length = window.len();
+    let metrics = simulate(candles, window, strategy, &indicators, config, &mut record);
+    record.equity.resize(length, record.last);
     Ok(Detail {
         metrics,
         trades: record.trades,
@@ -67,6 +153,8 @@ pub fn run_detail(
 }
 
 struct Record {
+    /// First candle of the window.
+    start: usize,
     trades: Vec<Trade>,
     equity: Vec<f64>,
     last: f64,
@@ -75,7 +163,7 @@ struct Record {
 impl Sink for Record {
     fn equity(&mut self, t: usize, equity: f64) {
         // The simulation jumps over the candles without a position.
-        self.equity.resize(t, self.last);
+        self.equity.resize(t - self.start, self.last);
         self.equity.push(equity);
         self.last = equity;
     }

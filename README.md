@@ -26,6 +26,8 @@ Strategies are data (JSON), not code, so a program (for example a genetic algori
 - **Indicators:** SMA, EMA, RSI, ATR, ROC, Stochastic %K, Bollinger bands, MACD line and signal,
   Donchian high and low, volume SMA. Rules combine them with `above`, `below`, `crosses_above`,
   `crosses_below`, `all` and `any`.
+- **Trading windows:** one run can test each strategy on many periods, for example one per year. The
+  indicators use all the earlier candles, so only the start of the full history has a warm-up.
 - **Metrics:** net profit, max drawdown (cash and ratio), Sharpe (yearly, from candle returns), profit
   factor, win rate, number of trades.
 - **Speed:**
@@ -63,6 +65,9 @@ Correctness was proved before speed was measured.
   after a point are changed. The trades before that point must not change. Five intentionally
   wrong runners (they read future data) make the test fail. This proves that the test can find a
   look-ahead.
+- **Window tests** (`tests/windows.rs`): the fast engine and the reference agree in random trading
+  windows. The candles after a window do not change its result. A strategy without indicators gives
+  the same result in a window and on the cut candles.
 - **Scenario tests** (`tests/scenarios.rs`): hand-made cases for each rule, for example a gap past
   the stop, the stop and the target in one candle, fees, an open trade at the end.
 
@@ -121,7 +126,9 @@ The defaults are 10,000, 10,000, 5 and 2. The two cash values must be from 0.000
 ## Use the library
 
 ```rust
-use fvbe_engine::{data, random, run_batch, run_detail, Config, Control};
+use fvbe_engine::{
+    data, random, run_batch, run_batch_windows, run_detail, run_detail_window, Config, Control,
+};
 
 let candles = data::synthetic(100_000, 1);
 let strategies = random::strategies(10_000, 1);
@@ -130,6 +137,11 @@ let control = Control::default(); // progress: control.done(); stop: control.can
 
 let metrics = run_batch(&candles, &strategies, &config, &control)?; // one Metrics per strategy
 let detail = run_detail(&candles, &strategies[0], &config)?;        // trades and equity curve
+
+// Each strategy in two periods: by_window[strategy][window]. Each period is a separate simulation.
+let windows = [0..50_000, 50_000..100_000];
+let by_window = run_batch_windows(&candles, &strategies, &windows, &config, &control)?;
+let second = run_detail_window(&candles, &strategies[0], 50_000..100_000, &config)?;
 # Ok::<(), fvbe_engine::Error>(())
 ```
 
@@ -208,9 +220,9 @@ The last full check passed with these results:
 
 | Part | Tests |
 |---|---|
-| Engine | 77 |
+| Engine | 84 |
 | Command-line tool | 28 |
-| Reference backtester and proof tests | 18 unit, 15 equivalence, 10 look-ahead and 39 scenario tests |
+| Reference backtester and proof tests | 18 unit, 15 equivalence, 10 look-ahead, 39 scenario and 8 window tests |
 | App backend | 30, and 2 ignored timing tests |
 | Frontend | 271 |
 

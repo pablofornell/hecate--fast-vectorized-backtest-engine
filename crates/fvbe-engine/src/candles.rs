@@ -1,4 +1,5 @@
 use crate::Error;
+use std::ops::Range;
 
 /// OHLCV history of one instrument, one column per field. Always valid: the
 /// only way to make one is [`Candles::new`].
@@ -87,11 +88,15 @@ impl Candles {
     /// Average number of candles in a year of 365.25 days. It includes the
     /// closed hours of the market, because it uses the real time span.
     pub fn per_year(&self) -> f64 {
+        self.per_year_in(&(0..self.len()))
+    }
+
+    /// The same for a window of 2 candles or more.
+    pub(crate) fn per_year_in(&self, window: &Range<usize>) -> f64 {
         const YEAR_MS: f64 = 365.25 * 86_400_000.0;
-        let n = self.len();
         // In f64: the difference of two i64 times can overflow.
-        let span = self.time[n - 1] as f64 - self.time[0] as f64;
-        (n - 1) as f64 * YEAR_MS / span
+        let span = self.time[window.end - 1] as f64 - self.time[window.start] as f64;
+        (window.len() - 1) as f64 * YEAR_MS / span
     }
 }
 

@@ -4,6 +4,7 @@ use crate::signals::{bits_where, Signal, WORD};
 use crate::{
     Candles, Config, ExitReason, Indicator, Level, Metrics, Side, SideRules, Strategy, Trade,
 };
+use std::ops::Range;
 
 /// Receives what a batch does not keep. The batch and the detail run the same
 /// simulation, so their results cannot be different.
@@ -286,9 +287,9 @@ impl Account {
         sink.trade(trade);
     }
 
-    fn metrics(mut self, candles: &Candles) -> Metrics {
+    fn metrics(mut self, candles: &Candles, window: &Range<usize>) -> Metrics {
         self.end_drawdown();
-        let n = candles.len() as f64;
+        let n = window.len() as f64;
         // The sum of the changes is the total change.
         let mean = (self.equity - self.initial) / n;
         let variance = self.squares / n - mean * mean;
@@ -297,7 +298,7 @@ impl Account {
             net_profit: self.net_profit,
             max_drawdown: self.max_drawdown,
             max_drawdown_pct: self.max_drawdown_pct,
-            sharpe: ratio(mean, variance.sqrt()).map(|s| s * candles.per_year().sqrt()),
+            sharpe: ratio(mean, variance.sqrt()).map(|s| s * candles.per_year_in(window).sqrt()),
             profit_factor: ratio(self.won, self.lost),
             win_rate: ratio(self.wins as f64, self.trades as f64),
             trades: self.trades,
@@ -329,8 +330,12 @@ impl<T: Copy + Default> LastWord<T> {
     }
 }
 
+/// Trades only in the window, which has 2 candles or more. The indicators have
+/// the values of all the candles, so a cross at the first candle of the window
+/// can read the candle before it.
 pub(crate) fn simulate(
     candles: &Candles,
+    window: Range<usize>,
     strategy: &Strategy,
     indicators: &Indicators,
     config: &Config,
@@ -349,10 +354,10 @@ pub(crate) fn simulate(
     let mut short_exits = LastWord::new();
     let mut account = Account::new(config.initial_capital);
 
-    // A signal on the last candle has no next open.
-    let last_signal = candles.len() - 2;
+    // A signal on the last candle has no next open in the window.
+    let last_signal = window.end - 2;
     // No position at the close of `t`: look for a signal there.
-    let mut t = 0;
+    let mut t = window.start;
     while t <= last_signal {
         let w = t / WORD;
         let (longs, shorts) = entries.get(w, || (entry(&long, w), entry(&short, w)));
@@ -379,38 +384,51 @@ pub(crate) fn simulate(
             t = signal + 1;
             continue;
         };
-        let exit = follow(&position, &plan.exit, exits, candles, &mut account, sink);
+        let exit = follow(
+            &position,
+            &plan.exit,
+            exits,
+            candles,
+            window.end,
+            &mut account,
+            sink,
+        );
         t = exit.0;
         account.settle(position.close(exit, config), sink);
     }
-    account.metrics(candles)
+    account.metrics(candles, &window)
 }
 
-/// Values the position candle by candle until its exit.
+/// Values the position candle by candle until its exit, at the latest at the
+/// close of candle `end - 1`.
 fn follow(
     position: &Position,
     exit_rule: &Signal,
     exits: &mut LastWord<u64>,
     candles: &Candles,
+    end: usize,
     account: &mut Account,
     sink: &mut impl Sink,
 ) -> Exit {
-    let n = candles.len();
     let mut t = position.entry_index;
     loop {
         let w = t / WORD;
         let start = w * WORD;
-        let live = !0 << (t % WORD);
+        let mut live = !0 << (t % WORD);
+        if start + WORD > end {
+            // The window can end inside a word: ignore the candles after it.
+            live &= !0 >> (start + WORD - end);
+        }
         let hit = (position.hits(candles, w) & live).trailing_zeros() as usize;
         let signal = (exits.get(w, || exit_rule.word(w)) & live).trailing_zeros() as usize;
         let exit = if hit < WORD && hit <= signal {
             // The signal of the same candle would only fill at the next open.
             position.hit(candles, start + hit)
-        } else if signal < WORD && start + signal + 1 < n {
+        } else if signal < WORD && start + signal + 1 < end {
             let next = start + signal + 1;
             (next, candles.open()[next], ExitReason::Signal)
-        } else if start + WORD >= n {
-            (n - 1, candles.close()[n - 1], ExitReason::EndOfData)
+        } else if start + WORD >= end {
+            (end - 1, candles.close()[end - 1], ExitReason::EndOfData)
         } else {
             account.hold(position, candles.close(), t, start + WORD, sink);
             t = start + WORD;

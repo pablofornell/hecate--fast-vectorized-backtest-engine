@@ -16,7 +16,8 @@ pub enum ExitReason {
     EndOfData,
 }
 
-/// One closed trade. Indexes point to the candle of the fill.
+/// One closed trade. Indexes point to the candle of the fill, always in all the
+/// candles, also when the run is a window.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Trade {
     pub side: Side,
@@ -55,6 +56,7 @@ pub struct Metrics {
 pub struct Detail {
     pub metrics: Metrics,
     pub trades: Vec<Trade>,
-    /// Equity at the close of each candle.
+    /// Equity at the close of each candle of the run. For a window, the first
+    /// value is the first candle of the window.
     pub equity: Vec<f64>,
 }

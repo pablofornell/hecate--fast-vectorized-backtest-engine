@@ -1,6 +1,7 @@
 # FVBE specification
 
 This file is the contract. The fast engine and the reference backtester both follow it.
+Sections 1 to 5 describe a run on all `n` candles. Section 9 says what changes in a trading window.
 The data types are in `crates/fvbe-engine/src`.
 
 ## 1. Signals
@@ -116,6 +117,13 @@ pub fn run_batch(candles: &Candles, strategies: &[Strategy], config: &Config, co
     -> Result<Vec<Metrics>, Error>;        // same order as the input
 pub fn run_detail(candles: &Candles, strategy: &Strategy, config: &Config) -> Result<Detail, Error>;
 
+// One result per strategy and per window: result[strategy][window]. Each indicator is calculated once for
+// all the windows. `Control::done()` counts strategies, not windows.
+pub fn run_batch_windows(candles: &Candles, strategies: &[Strategy], windows: &[Range<usize>],
+    config: &Config, control: &Control) -> Result<Vec<Vec<Metrics>>, Error>;
+pub fn run_detail_window(candles: &Candles, strategy: &Strategy, window: Range<usize>, config: &Config)
+    -> Result<Detail, Error>;
+
 pub struct Control { /* done: AtomicUsize, cancel: AtomicBool, max_indicator_bytes */ }
 // A batch whose indicators need more than max_indicator_bytes runs in groups of strategies, one group after
 // the other. Only one strategy that needs more than the limit alone gives Error::Memory.
@@ -144,3 +152,22 @@ pub mod data    { pub fn synthetic(count: usize, seed: u64) -> Candles;
   }
 }
 ```
+
+## 9. Trading windows
+
+A window `s..e` is the candles `s` to `e-1`. A run on all the candles is the window `0..n`.
+
+- **Indicators** use all the candles from index 0, not from `s`. A window that starts late has no warm-up.
+- Each window is a separate simulation. It starts with `initial_capital` and no position.
+- The first candle that can give a signal is `s`, so the first possible entry is `open[s+1]`. A cross at `s`
+  reads candle `s-1`, if it exists. An ATR level reads the ATR of the signal candle.
+- The last candle that can give a signal is `e-2`. In sections 2 and 5, `e-1` takes the place of `n-1`: a
+  position that is open at `e-1` exits at `close[e-1]`, reason `end_of_data`. No trade goes out of the window,
+  and the candles from `e` onward have no effect.
+- The metrics use only the candles of the window. In Sharpe, `n` is the window length `e - s`,
+  `d[0] = equity[s] - initial_capital`, and the candles per year come from the times of the window:
+  `(e - s - 1) * year / (time[e-1] - time[s])`.
+- In `Detail`, the trade indexes point into all the candles. `equity` has `e - s` values, and `equity[0]` is
+  candle `s`.
+- Windows can be in any order and can overlap. A window with fewer than 2 candles, a window with `e > n`, and
+  an empty list of windows are errors (`Error::Window`).

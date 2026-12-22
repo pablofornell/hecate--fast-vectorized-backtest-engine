@@ -716,3 +716,196 @@ fn invalid_input() {
     assert!(matches!(result, Err(Error::Strategy { .. })));
     assert_eq!(run_batch(&c, &[], &FREE, &control), Ok(vec![]));
 }
+
+/// The trades of one window, with the signals of `by_volume`.
+fn window_trades(v: &[f64], window: Range<usize>) -> Vec<(usize, usize, ExitReason)> {
+    let rows: Vec<_> = (0..v.len()).map(|t| [10.0 + t as f64; 4]).collect();
+    let c = candles(&rows, v);
+    let s = by_volume(None, None);
+    let d = run_detail_window(&c, &s, window.clone(), &FREE).expect("detail");
+    let batch = run_batch_windows(
+        &c,
+        &[s],
+        std::slice::from_ref(&window),
+        &FREE,
+        &Control::default(),
+    );
+    assert_eq!(batch, Ok(vec![vec![d.metrics]]));
+    assert_eq!(d.equity.len(), window.len());
+    assert_eq!(d.equity[0], FREE.initial_capital);
+    assert_eq!(
+        d.equity[window.len() - 1],
+        FREE.initial_capital + d.metrics.net_profit
+    );
+    let row = |t: &Trade| (t.entry_index, t.exit_index, t.exit_reason);
+    d.trades.iter().map(row).collect()
+}
+
+#[test]
+fn the_borders_of_a_window() {
+    for s in [1, 5, 62, 63, 64, 65] {
+        for e in [s + 4, 127, 128, 129] {
+            let n = 140;
+            let with = |signals: &[(usize, f64)]| {
+                let mut v = vec![0.0; n];
+                signals.iter().for_each(|(t, x)| v[*t] = *x);
+                window_trades(&v, s..e)
+            };
+            // The first signal is at s, the last one at e-2.
+            assert_eq!(with(&[(s - 1, 1.0)]), []);
+            assert_eq!(with(&[(s, 1.0)]), [(s + 1, e - 1, EndOfData)]);
+            assert_eq!(with(&[(e - 2, 1.0)]), [(e - 1, e - 1, EndOfData)]);
+            assert_eq!(with(&[(e - 1, 1.0)]), []);
+            // The same for an exit rule.
+            let exit = |t| with(&[(s, 1.0), (t, 5.0)]);
+            assert_eq!(exit(e - 2), [(s + 1, e - 1, Signal)]);
+            assert_eq!(exit(e - 1), [(s + 1, e - 1, EndOfData)]);
+            assert_eq!(exit(e), [(s + 1, e - 1, EndOfData)]);
+        }
+    }
+}
+
+#[test]
+fn a_level_after_the_window_is_not_touched() {
+    // The stop at 9 is touched at candle 4, the target at 12 at candle 5.
+    let mut rows = [FLAT; 7];
+    rows[4] = [10.0, 10.5, 8.0, 10.0];
+    rows[5] = [10.0, 13.0, 9.5, 10.0];
+    let c = candles(&rows, &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    let run = |stop, end| {
+        let s = by_volume(stop, TARGET);
+        run_detail_window(&c, &s, 0..end, &FREE).expect("detail")
+    };
+    check(&run(STOP, 4), Side::Long, &[(1, 3, 10.0, 10.0, EndOfData)]);
+    check(&run(STOP, 5), Side::Long, &[(1, 4, 10.0, 9.0, Stop)]);
+    check(&run(None, 5), Side::Long, &[(1, 4, 10.0, 10.0, EndOfData)]);
+    check(&run(None, 6), Side::Long, &[(1, 5, 10.0, 12.0, Target)]);
+}
+
+#[test]
+fn a_window_reads_the_candles_before_it() {
+    // A cross at candle 3 reads candle 2.
+    let c = closes(&[1.0, 1.0, 1.0, 3.0, 3.0, 3.0, 3.0]);
+    let close = Operand::Price(PriceField::Close);
+    let with = |entry, stop| Strategy {
+        name: "test".into(),
+        long: Some(SideRules {
+            entry,
+            exit: None,
+            stop,
+            target: Some(Level::Percent { value: 500.0 }),
+        }),
+        short: None,
+    };
+    let trades = |s: &Strategy, window| {
+        let d = run_detail_window(&c, s, window, &FREE).expect("detail");
+        d.trades.iter().map(|t| t.entry_index).collect::<Vec<_>>()
+    };
+    let cross = with(Rule::Is(close, Op::CrossesAbove, Operand::Value(2.0)), None);
+    assert_eq!(trades(&cross, 3..7), [4]);
+    assert!(trades(&cross, 4..7).is_empty());
+    // SMA(3) and ATR(3) have a value at the first candle of the window.
+    let atr = Some(Level::Atr {
+        period: 3,
+        mult: 1.0,
+    });
+    let sma = Operand::Indicator(Indicator::Sma { period: 3 });
+    let warm = with(Rule::Is(close, Op::Above, sma), atr);
+    assert_eq!(trades(&warm, 3..7), [4]);
+    // ATR(3) at candle 3 is 2/3, not the 0 of candle 4 alone: the stop is at 3 - 2/3.
+    let c = candles(
+        &[
+            [1.0; 4],
+            [1.0; 4],
+            [1.0; 4],
+            [3.0; 4],
+            [3.0, 3.0, 1.0, 3.0],
+            [3.0; 4],
+        ],
+        &[1.0; 6],
+    );
+    let d = run_detail_window(&c, &warm, 3..6, &FREE).expect("detail");
+    assert_eq!(d.trades[0].exit_reason, Stop);
+    assert!((d.trades[0].exit_price - (3.0 - 2.0 / 3.0)).abs() < 1e-12);
+}
+
+#[test]
+fn window_metrics_use_only_the_window() {
+    // One day per candle, then one hour per candle: the year has more candles.
+    let n = 200;
+    let day = 86_400_000;
+    let time = (0..n as i64)
+        .map(|t| t.min(100) * day + (t - 100).max(0) * day / 24)
+        .collect();
+    let w = wave(n);
+    let col = |x: &[f64]| x.to_vec();
+    let c = Candles::new(
+        time,
+        col(w.open()),
+        col(w.high()),
+        col(w.low()),
+        col(w.close()),
+        col(w.volume()),
+    )
+    .expect("candles");
+    let config = Config::default();
+    for (window, per_year) in [(10..90, 365.25), (100..200, 24.0 * 365.25)] {
+        let mut some = 0;
+        for s in many() {
+            let d = run_detail_window(&c, &s, window.clone(), &config).expect("detail");
+            // `direct_metrics` uses the times of all its candles.
+            let all = direct_metrics(&d, &c, &config).sharpe;
+            let expected = all.map(|s| s * (per_year / c.per_year()).sqrt());
+            match (expected, d.metrics.sharpe) {
+                (Some(a), Some(b)) => {
+                    assert!((a - b).abs() < 1e-8 * a.abs().max(1.0), "{a} is not {b}");
+                    some += 1;
+                }
+                (a, b) => assert_eq!(a, b),
+            }
+        }
+        assert!(some > 50);
+    }
+}
+
+#[test]
+fn windows_keep_their_order_and_can_overlap() {
+    let c = wave(300);
+    let (strategies, config, control) = (many(), Config::default(), Control::default());
+    let windows = [150..300, 0..100, 50..200, 0..300, 50..200, 298..300];
+    let batch = run_batch_windows(&c, &strategies, &windows, &config, &control).expect("batch");
+    // Strategies, not windows.
+    assert_eq!(control.done(), strategies.len());
+    assert_eq!(batch.len(), strategies.len());
+    for (s, metrics) in strategies.iter().zip(&batch) {
+        assert_eq!(metrics.len(), windows.len());
+        for (window, m) in windows.iter().zip(metrics) {
+            let d = run_detail_window(&c, s, window.clone(), &config).expect("detail");
+            assert_eq!(d.metrics, *m);
+        }
+    }
+    let cancelled = Control::default();
+    cancelled.cancel();
+    let result = run_batch_windows(&c, &strategies, &windows, &config, &cancelled);
+    assert_eq!(result, Err(Error::Cancelled));
+    assert_eq!(cancelled.done(), 0);
+}
+
+#[test]
+#[allow(clippy::reversed_empty_ranges, clippy::single_range_in_vec_init)]
+fn invalid_windows() {
+    let c = wave(10);
+    let strategies = many();
+    let batch = |strategies: &[Strategy], windows: &[Range<usize>]| {
+        run_batch_windows(&c, strategies, windows, &FREE, &Control::default())
+    };
+    for bad in [3..3, 3..4, 5..2, 8..11, 10..12, 0..usize::MAX] {
+        let result = batch(&strategies, &[0..10, bad.clone()]);
+        assert!(matches!(result, Err(Error::Window(_))), "{bad:?}");
+        let result = run_detail_window(&c, &strategies[0], bad.clone(), &FREE);
+        assert!(matches!(result, Err(Error::Window(_))), "{bad:?}");
+    }
+    assert!(matches!(batch(&strategies, &[]), Err(Error::Window(_))));
+    assert!(batch(&strategies, &[8..10]).is_ok());
+    assert_eq!(batch(&[], &[0..10]), Ok(vec![]));
+}

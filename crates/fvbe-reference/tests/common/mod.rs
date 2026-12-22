@@ -10,6 +10,7 @@ use fvbe_engine::{
     Rule, Side, SideRules, Strategy, Trade,
 };
 use std::collections::HashMap;
+use std::ops::Range;
 
 // ---------------------------------------------------------------------------------------------
 // Random numbers
@@ -386,16 +387,21 @@ pub fn change_fill_candle(candles: &Candles, k: usize, seed: u64) -> Candles {
 }
 
 pub fn truncate(candles: &Candles, k: usize) -> Candles {
-    let end = k + 1;
+    cut(candles, 0..k + 1)
+}
+
+/// Only the candles of the window, as a history of its own.
+pub fn cut(candles: &Candles, window: Range<usize>) -> Candles {
+    let col = |x: &[f64]| x[window.clone()].to_vec();
     Candles::new(
-        candles.time()[..end].to_vec(),
-        candles.open()[..end].to_vec(),
-        candles.high()[..end].to_vec(),
-        candles.low()[..end].to_vec(),
-        candles.close()[..end].to_vec(),
-        candles.volume()[..end].to_vec(),
+        candles.time()[window.clone()].to_vec(),
+        col(candles.open()),
+        col(candles.high()),
+        col(candles.low()),
+        col(candles.close()),
+        col(candles.volume()),
     )
-    .expect("a prefix of 2 candles or more is valid")
+    .expect("2 candles or more of a valid history are valid")
 }
 
 // ---------------------------------------------------------------------------------------------
