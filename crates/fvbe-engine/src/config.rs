@@ -26,13 +26,16 @@ impl Default for Config {
     }
 }
 
+/// Limits of the capital and the trade value. Outside them the metrics can
+/// overflow to infinity, and an infinite result would win any ranking.
+const CASH: std::ops::RangeInclusive<f64> = 1e-6..=1e15;
+
 impl Config {
     pub fn validate(&self) -> Result<(), Error> {
-        let positive = |v: f64| v.is_finite() && v > 0.0;
         let cost = |v: f64| (0.0..=1_000.0).contains(&v);
-        if !positive(self.initial_capital) || !positive(self.trade_value) {
+        if !CASH.contains(&self.initial_capital) || !CASH.contains(&self.trade_value) {
             return Err(Error::Config(
-                "the capital and the trade value must be more than 0".into(),
+                "the capital and the trade value must be from 0.000001 to 1e15".into(),
             ));
         }
         if !cost(self.fee_bps) || !cost(self.slippage_bps) {

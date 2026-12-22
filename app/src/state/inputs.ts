@@ -29,8 +29,8 @@ export const RULES = {
   candles: { min: 2, max: 5_000_000, integer: true } as NumberRule,
   seed: { min: 0, max: 4_294_967_295, integer: true } as NumberRule,
   count: { min: 1, max: 1_000_000, integer: true } as NumberRule,
-  capital: { min: 0.01, integer: false } as NumberRule,
-  tradeValue: { min: 0.01, integer: false } as NumberRule,
+  capital: { min: 0.01, max: 1e15, integer: false } as NumberRule,
+  tradeValue: { min: 0.01, max: 1e15, integer: false } as NumberRule,
   bps: { min: 0, max: 1000, integer: false } as NumberRule,
 };
 

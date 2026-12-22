@@ -62,6 +62,8 @@ Consequences:
 - `slip = slippage_bps / 10000`, `fee = fee_bps / 10000`.
 - A buy (long entry, short exit) fills at `market * (1 + slip)`. A sell fills at `market * (1 - slip)`.
   This applies to all exits, also targets and `end_of_data`.
+- `initial_capital` and `trade_value` must be from `1e-6` to `1e15`. Outside these limits the metrics can
+  overflow to infinity, so the engine gives a configuration error.
 - `units = trade_value / entry_fill`.
 - Fee of each fill = `units * fill * fee`.
 - `gross = units * (exit_fill - entry_fill)` for long, negated for short.
