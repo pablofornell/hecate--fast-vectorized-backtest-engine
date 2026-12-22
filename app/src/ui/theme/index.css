@@ -1,0 +1,626 @@
+/*
+ * Helios theme: Tailwind v4 + the design tokens and component classes of Nautilus Backtester UI.
+ *
+ * Sources (copied, not rewritten):
+ *   - crates/backtester-ui/styles/tokens.css  -> the token section below, unchanged.
+ *   - crates/backtester-ui/styles/app.css     -> the base layer and the component classes that
+ *     the ported components use (field-input, section-label, vt-row, row-selected, skeleton,
+ *     modal/toast motion, mark-live, search-option). App-screen classes (code editor, `.dt`
+ *     results tables, `.heat` monthly table) are not ported: no component uses them.
+ *
+ * FVBE app copy (see ../SOURCE.md): unchanged tokens. The only change is the scan below: the
+ * whole app (`app/src`) produces utilities, not only the library folder.
+ */
+@import "tailwindcss" source(none);
+@source "../../";
+
+/*
+ * Design tokens of Nautilus Backtester UI.
+ *
+ * This is the ONLY file with color values. The values come from the Kairos trading simulator
+ * (frontend/src/styles.css and frontend/src/chart/theme.ts). Do not use a hard-coded color
+ * anywhere else. Charts read these variables at run time with getComputedStyle.
+ *
+ * Kairos has two brand colors: violet (--accent) and neon green (--brand-2). Green is in the
+ * favicon (frontend/public/favicon.svg:5-6), in up moves and in the daily high line
+ * (frontend/src/dailyLevels/config.ts:37). Kairos draws a rectangle as white at 20% opacity
+ * (frontend/src/drawings/model.ts:130,211). Kairos draws the Fibonacci levels with a
+ * categorical palette (frontend/src/drawings/model.ts:108-120). The groups --brand-2, --glass
+ * and --rainbow keep these three traits.
+ *
+ * The attribute data-theme on <html> selects the theme. The default theme is dark.
+ */
+
+/* ---- Dark theme (default) ---------------------------------------------------------------- */
+:root,
+:root[data-theme="dark"] {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+  --font-mono: ui-monospace, monospace;
+  --font-size-base: 12px;
+
+  --bg-0: #030303;
+  --bg-1: #0a0a0a;
+  --bg-2: #111111;
+  --bg-hover: #1a1a1a;
+  --bg-active: #25103f;
+  --border: #242424;
+  --text-0: #d8d8dc;
+  --text-1: #8c8c94;
+  --accent: #8a2be0;
+  --accent-2: #a55ceb;
+  --on-accent: #ffffff;
+  --up: #00ff00;
+  --up-text: #00ff00;
+  --on-up: #000000;
+  --down: #8a2be0;
+  --down-text: #a55ceb;
+  --on-down: #ffffff;
+  --profit: #00ff00;
+  /* Profit as text. The same pattern as --up-text: on white, --profit is too pale for small text. */
+  --profit-text: #00ff00;
+  --loss: #ff3b5c;
+  --danger: #e11d48;
+  --danger-text: #ff4d6d;
+  --on-danger: #ffffff;
+  --warn: #ff9800;
+  /* Warn as text: on the dark backgrounds --warn reads at 8:1 or more. */
+  --warn-text: #ff9800;
+  --on-warn: #000000;
+  --info: #4191ff;
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.7);
+  --overlay: rgba(0, 0, 0, 0.5);
+  --dim: rgba(0, 0, 0, 0.6);
+
+  /* Second brand color: neon green. Kairos favicon.svg:5-6 and dailyLevels/config.ts:37. */
+  --brand-2: #00ff00;
+  --brand-2-text: #00ff00;
+  --on-brand-2: #000000;
+  /* Soft green fill: the Kairos take-profit zone, chart/theme.ts:87. */
+  --brand-2-soft: rgba(0, 255, 0, 0.12);
+  /* Soft violet fill: the Kairos stop-loss zone, chart/theme.ts:88. */
+  --accent-soft: rgba(138, 43, 224, 0.2);
+
+  /* Transparent whites. Kairos rectangle tool: fill #FFFFFF33 (drawings/model.ts:211),
+     stroke #FFFFFF (model.ts:130,210), chip divider rgba(255,255,255,0.35) (trading/orderLines.ts:268).
+     --glass-2 is DERIVED: a light tint between the page and --glass-1, for tiles and hover. */
+  --glass-1: rgba(255, 255, 255, 0.2);
+  --glass-2: rgba(255, 255, 255, 0.06);
+  --glass-border: rgba(255, 255, 255, 0.35);
+  --glass-stroke: #ffffff;
+
+  /* Rainbow: the Kairos Fibonacci level colors, in order (drawings/model.ts:108-120).
+     The values are the same in both themes, as in Kairos. */
+  --rainbow-1: #787b86;
+  --rainbow-2: #f23645;
+  --rainbow-3: #ff9800;
+  --rainbow-4: #4caf50;
+  --rainbow-5: #089981;
+  --rainbow-6: #00bcd4;
+  --rainbow-7: #787b86;
+  --rainbow-8: #2962ff;
+  --rainbow-9: #f23645;
+  --rainbow-10: #9c27b0;
+  --rainbow-11: #e91e63;
+
+  --chart-bg: #030303;
+  --chart-text: #c8c8ce;
+  --chart-grid: #151515;
+  --chart-border: #242424;
+  --chart-crosshair: #7c7c86;
+  --chart-crosshair-label: #4a1d82;
+  --chart-up: #00ff00;
+  --chart-down: #8a2be0;
+  --chart-up-vol: rgba(0, 255, 0, 0.4);
+  --chart-down-vol: rgba(138, 43, 224, 0.55);
+  --chart-line: #a55ceb;
+  --chart-profit: #00ff00;
+  --chart-loss: #ff3b5c;
+  --chart-zone-tp: rgba(0, 255, 0, 0.12);
+  --chart-zone-sl: rgba(138, 43, 224, 0.2);
+
+  /* Code colors of the strategy editor. They come from the palette above and read at 4.5:1
+     or more on --bg-0. Keyword: violet. String: brand green. Number: warn. Function: info.
+     Builtin and decorator: rainbow cyan and teal. Comment and operator: muted text. */
+  --code-keyword: var(--accent-2);
+  --code-string: var(--brand-2-text);
+  --code-number: var(--warn);
+  --code-comment: var(--text-1);
+  --code-operator: var(--text-1);
+  --code-function: var(--info);
+  --code-builtin: var(--rainbow-6);
+  --code-decorator: var(--rainbow-5);
+
+  color-scheme: dark;
+}
+
+/* ---- Light theme -------------------------------------------------------------------------- */
+:root[data-theme="light"] {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, sans-serif;
+  --font-mono: ui-monospace, monospace;
+  --font-size-base: 12px;
+
+  --bg-0: #ffffff;
+  --bg-1: #ffffff;
+  --bg-2: #ffffff;
+  --bg-hover: #f0f3fa;
+  --bg-active: #f0e6fb;
+  --border: #e0e3eb;
+  --text-0: #131722;
+  --text-1: #6a6d78;
+  --accent: #8a2be0;
+  --accent-2: #8a2be0;
+  --on-accent: #ffffff;
+  --up: #00a000;
+  --up-text: #007a00;
+  --on-up: #000000;
+  --down: #8a2be0;
+  --down-text: #8a2be0;
+  --on-down: #ffffff;
+  --profit: #00a000;
+  --profit-text: #007a00;
+  --loss: #d50000;
+  --danger: #d50000;
+  --danger-text: #d50000;
+  --on-danger: #ffffff;
+  --warn: #ff9800;
+  /* Warn as text. #ff9800 on white is 2.2:1; this darker shade of the same hue reads at 5.7:1 on
+     white and 5.1:1 on --glass-2 (WCAG AA for small text). */
+  --warn-text: #9a5500;
+  --on-warn: #000000;
+  --info: #2962ff;
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  --overlay: rgba(0, 0, 0, 0.5);
+  --dim: rgba(255, 255, 255, 0.6);
+
+  /* Second brand color: green. Kairos light theme styles.css:45-46. */
+  --brand-2: #00a000;
+  --brand-2-text: #007a00;
+  --on-brand-2: #000000;
+  --brand-2-soft: rgba(0, 160, 0, 0.12);
+  --accent-soft: rgba(138, 43, 224, 0.15);
+
+  /* Transparent whites. Kairos has no light variant: its rectangle is white on white.
+     All four values are DERIVED: the same alphas as the dark theme, with the ink #131722
+     (--text-0) in place of white. */
+  --glass-1: rgba(19, 23, 34, 0.2);
+  --glass-2: rgba(19, 23, 34, 0.05);
+  --glass-border: rgba(19, 23, 34, 0.35);
+  --glass-stroke: #131722;
+
+  /* Rainbow: the same colors as the dark theme (drawings/model.ts:108-120). */
+  --rainbow-1: #787b86;
+  --rainbow-2: #f23645;
+  --rainbow-3: #ff9800;
+  --rainbow-4: #4caf50;
+  --rainbow-5: #089981;
+  --rainbow-6: #00bcd4;
+  --rainbow-7: #787b86;
+  --rainbow-8: #2962ff;
+  --rainbow-9: #f23645;
+  --rainbow-10: #9c27b0;
+  --rainbow-11: #e91e63;
+
+  --chart-bg: #ffffff;
+  --chart-text: #131722;
+  --chart-grid: #f0f3fa;
+  --chart-border: #e0e3eb;
+  --chart-crosshair: #9598a1;
+  --chart-crosshair-label: #131722;
+  --chart-up: #00a000;
+  --chart-down: #8a2be0;
+  --chart-up-vol: rgba(0, 160, 0, 0.5);
+  --chart-down-vol: rgba(138, 43, 224, 0.5);
+  --chart-line: #8a2be0;
+  --chart-profit: #00a000;
+  --chart-loss: #d50000;
+  --chart-zone-tp: rgba(0, 160, 0, 0.12);
+  --chart-zone-sl: rgba(138, 43, 224, 0.15);
+
+  /* Code colors of the strategy editor. DERIVED: where the dark value is too pale on white,
+     the value is a darker shade of the same hue (number #a85d00 from --warn, builtin #007c8a
+     from --rainbow-6, decorator #087f6c from --rainbow-5). All read at 4.5:1 or more on --bg-0. */
+  --code-keyword: var(--accent-2);
+  --code-string: var(--brand-2-text);
+  --code-number: #a85d00;
+  --code-comment: var(--text-1);
+  --code-operator: var(--text-1);
+  --code-function: var(--info);
+  --code-builtin: #007c8a;
+  --code-decorator: #087f6c;
+
+  color-scheme: light;
+}
+
+/* ---- Tokens that do not change with the theme --------------------------------------------- */
+:root {
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
+
+  --topbar-h: 38px;
+  --toolbar-w: 52px;
+  --rightpanel-w: 320px;
+  --statusbar-h: 22px;
+  /* One height for a control: input, select, button, segmented control and check box. */
+  --control-h: 28px;
+  --control-sm-h: 24px;
+  --input-h: var(--control-h);
+  --button-h: var(--control-h);
+  --button-sm-h: var(--control-sm-h);
+  /* Dense table row. Keep it equal to `ROW_H` in virtual_table.rs. */
+  --row-h: 24px;
+  /* Row of a roomy table or list. */
+  --row-h-lg: 32px;
+  --panel-pad: 14px;
+  --panel-head-h: 36px;
+  --dialog-head-h: 40px;
+  --toast-w: 360px;
+  --palette-w: 560px;
+  --splitter-w: 5px;
+  --tooltip-max-w: 280px;
+  --menu-max-h: 280px;
+
+  /* One focus ring for every control. */
+  --focus-ring: var(--accent-2);
+  --focus-ring-w: 2px;
+
+  /* Search modal: the width and the height are fixed, so the window does not jump. */
+  --search-w: 980px;
+  --search-h: 640px;
+  --search-row-h: 48px;
+  --search-preview-w: 300px;
+}
+
+/* ---- Tailwind 4 mapping: classes such as bg-bg-1, text-text-1, border-border --------------- */
+@theme inline {
+  --color-bg-0: var(--bg-0);
+  --color-bg-1: var(--bg-1);
+  --color-bg-2: var(--bg-2);
+  --color-bg-hover: var(--bg-hover);
+  --color-bg-active: var(--bg-active);
+  --color-border: var(--border);
+  --color-text-0: var(--text-0);
+  --color-text-1: var(--text-1);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-on-accent: var(--on-accent);
+  --color-up: var(--up);
+  --color-up-text: var(--up-text);
+  --color-on-up: var(--on-up);
+  --color-down: var(--down);
+  --color-down-text: var(--down-text);
+  --color-on-down: var(--on-down);
+  --color-profit: var(--profit);
+  --color-profit-text: var(--profit-text);
+  --color-loss: var(--loss);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-on-danger: var(--on-danger);
+  --color-warn: var(--warn);
+  --color-warn-text: var(--warn-text);
+  --color-on-warn: var(--on-warn);
+  --color-info: var(--info);
+  --color-overlay: var(--overlay);
+  --color-dim: var(--dim);
+  --color-brand-2: var(--brand-2);
+  --color-brand-2-text: var(--brand-2-text);
+  --color-on-brand-2: var(--on-brand-2);
+  --color-brand-2-soft: var(--brand-2-soft);
+  --color-accent-soft: var(--accent-soft);
+  --color-glass-1: var(--glass-1);
+  --color-glass-2: var(--glass-2);
+  --color-glass-border: var(--glass-border);
+  --color-glass-stroke: var(--glass-stroke);
+  --color-rainbow-1: var(--rainbow-1);
+  --color-rainbow-2: var(--rainbow-2);
+  --color-rainbow-3: var(--rainbow-3);
+  --color-rainbow-4: var(--rainbow-4);
+  --color-rainbow-5: var(--rainbow-5);
+  --color-rainbow-6: var(--rainbow-6);
+  --color-rainbow-7: var(--rainbow-7);
+  --color-rainbow-8: var(--rainbow-8);
+  --color-rainbow-9: var(--rainbow-9);
+  --color-rainbow-10: var(--rainbow-10);
+  --color-rainbow-11: var(--rainbow-11);
+
+  --font-sans: var(--font-ui);
+
+  --shadow-pop: var(--shadow);
+}
+
+/* Spacing, type scale and radius. Static: Tailwind always emits them. */
+@theme static {
+  --spacing: 4px;
+
+  --text-2xs: 10px;
+  --text-2xs--line-height: 14px;
+  --text-xs: 11px;
+  --text-xs--line-height: 16px;
+  --text-sm: 12px;
+  --text-sm--line-height: 16px;
+  --text-base: 12px;
+  --text-base--line-height: 16px;
+  --text-md: 13px;
+  --text-md--line-height: 18px;
+  --text-lg: 15px;
+  --text-lg--line-height: 20px;
+  --text-xl: 18px;
+  --text-xl--line-height: 24px;
+  --text-2xl: 22px;
+  --text-2xl--line-height: 28px;
+  /* The lead figure of the results strip. It is 1.3 times the size of the other figures. */
+  --text-3xl: 28px;
+  --text-3xl--line-height: 32px;
+
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
+}
+
+/* ---- app.css: base styles. Flat look: 1px borders, no gradients, no glow, no transitions. ---- */
+@layer base {
+  /* The app shell sets `height: 100%; overflow: hidden` on html and body. That is app layout, not
+     component style, and it would stop the Storybook docs pages from scrolling, so it is left out. */
+  html,
+  body {
+    margin: 0;
+  }
+  body {
+    background: var(--bg-0);
+    color: var(--text-0);
+    font-family: var(--font-ui);
+    font-size: var(--font-size-base);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--border);
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+  button {
+    cursor: pointer;
+  }
+  /* One focus ring for every control. Inputs and buttons use the same ring. */
+  :focus-visible {
+    outline: var(--focus-ring-w) solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+  /* A window takes the focus when it has no control to take it. The window needs no ring. */
+  [role="dialog"][tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+  ::selection {
+    background: var(--bg-active);
+  }
+  /* Check box in the look of the design system. The box is green when it is checked. */
+  input[type="checkbox"] {
+    appearance: none;
+    flex-shrink: 0;
+    display: inline-grid;
+    place-content: center;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    background: var(--bg-0);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-xs);
+    cursor: pointer;
+  }
+  input[type="checkbox"]:hover:not(:disabled) {
+    border-color: var(--brand-2);
+  }
+  input[type="checkbox"]:checked {
+    background: var(--brand-2);
+    border-color: var(--brand-2);
+  }
+  input[type="checkbox"]:checked::after {
+    content: "";
+    width: 7px;
+    height: 4px;
+    margin-top: -1px;
+    border-left: 2px solid var(--on-brand-2);
+    border-bottom: 2px solid var(--on-brand-2);
+    transform: rotate(-45deg);
+  }
+  input[type="checkbox"]:disabled {
+    cursor: not-allowed;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: none;
+    opacity: 0.6;
+  }
+  :root[data-theme="dark"] input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(1);
+  }
+}
+
+@layer components {
+  /* Single-line text input of the design system. */
+  .field-input {
+    height: var(--input-h);
+    width: 100%;
+    background: var(--bg-0);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0 8px;
+    color: var(--text-0);
+  }
+  .field-input:hover:not(:disabled) {
+    border-color: var(--glass-border);
+  }
+  .field-input:focus-visible {
+    border-color: var(--focus-ring);
+    outline-offset: -1px;
+  }
+  .field-input[aria-invalid="true"] {
+    border-color: var(--danger);
+  }
+  .field-input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .field-input::placeholder {
+    color: var(--text-1);
+    opacity: 0.7;
+  }
+  textarea.field-input {
+    height: auto;
+    padding: 6px 8px;
+  }
+  .section-label {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-1);
+    font-weight: 600;
+  }
+  /* Hover color of a row in a table. */
+  .vt-row:hover:not(.row-selected) {
+    background: var(--glass-2);
+  }
+  /* Selected row or list item: violet fill and a green edge, the two brand colors. */
+  .row-selected {
+    background: var(--bg-active);
+    box-shadow: inset 2px 0 0 var(--brand-2);
+  }
+}
+
+/* Modal motion. The open animation is short and subtle. Users who ask for less motion get none. */
+@keyframes modal-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes modal-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* The segment of a load without a known size. It has 30% of the width of the bar. */
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(334%);
+  }
+}
+@keyframes activity-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes mark-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--brand-2-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 3px var(--brand-2-soft);
+  }
+}
+
+@layer components {
+  .modal-backdrop {
+    animation: modal-backdrop-in 120ms ease-out;
+  }
+  .modal-pop {
+    animation: modal-pop-in 150ms ease-out;
+  }
+  .toast-in {
+    animation: toast-in 150ms ease-out;
+  }
+  /* Gray bar of a loading row. */
+  .skeleton {
+    background: var(--glass-2);
+    border-radius: var(--radius-xs);
+    animation: skeleton-pulse 1.2s ease-in-out infinite;
+  }
+  .progress-fill {
+    transition: width 200ms linear;
+  }
+  .progress-busy {
+    border-radius: var(--radius-pill);
+    animation: progress-slide 1.4s ease-in-out infinite;
+  }
+  /* A load shorter than the delay does not flash in the shell. */
+  .activity-in {
+    animation: activity-in 150ms ease-out 250ms backwards;
+  }
+  /* Mark of a run that works. */
+  .mark-live {
+    animation: mark-pulse 1.6s ease-in-out infinite;
+  }
+  /* A row scrolls into view below the sticky group header. */
+  .search-option {
+    scroll-margin-block: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop,
+  .modal-pop,
+  .toast-in,
+  .skeleton,
+  .activity-in,
+  .mark-live {
+    animation: none;
+  }
+  .progress-fill {
+    transition: none;
+  }
+  /* No motion: the whole bar has a soft color. The text and the time show that work goes on. */
+  .progress-busy {
+    animation: none;
+    width: 100% !important;
+    opacity: 0.45;
+  }
+}

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Nautilus Backtester UI</title>
+  <!-- Violet shell: five quarter arcs, each radius about 1.32 times the last. Green line: leaves the shell on its tangent and rises. -->
+  <g fill="none" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M17.29 36.5A5.2 5.2 0 0 0 24.39 34.6A6.93 6.93 0 0 0 21.85 25.13A9.18 9.18 0 0 0 9.31 28.49A12.13 12.13 0 0 0 13.75 45.06A15.94 15.94 0 0 0 35.52 39.22" stroke="#8a2be0"/>
+    <path d="M35.52 39.22L41.53 28.82L49.39 32.52L56.32 16.8" stroke="#00ff00"/>
+  </g>
+  <circle cx="56.32" cy="16.8" r="4.99" fill="#00ff00"/>
+</svg>

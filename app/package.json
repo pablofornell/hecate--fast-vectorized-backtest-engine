@@ -1,0 +1,31 @@
+{
+  "name": "fvbe-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FVBE desktop app: the SolidJS frontend (Helios design system) of the fast vectorized backtest engine.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.9.0",
+    "@tauri-apps/plugin-dialog": "^2.4.0",
+    "lightweight-charts": "5.2.1",
+    "solid-js": "^1.9.20"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.20.7",
+    "jsdom": "^29.1.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vite-plugin-solid": "^2.11.17",
+    "vitest": "^4.1.12"
+  }
+}

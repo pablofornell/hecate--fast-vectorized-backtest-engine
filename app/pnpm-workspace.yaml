@@ -1,0 +1,3 @@
+# esbuild (through Vite) checks its platform binary after install.
+allowBuilds:
+  esbuild: true

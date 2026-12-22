@@ -1,0 +1,18 @@
+/* The theme of the app: Helios (tokens, Tailwind, base) plus the full-height shell of a desktop app. */
+@import './ui/theme/index.css';
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+}
+
+/* The minimum supported resolution of the app is 1280 x 760 CSS pixels (README, window min size).
+   Below it the page scrolls instead of squeezing the layout. */
+.app-root {
+  min-width: 1280px;
+  min-height: 760px;
+}
