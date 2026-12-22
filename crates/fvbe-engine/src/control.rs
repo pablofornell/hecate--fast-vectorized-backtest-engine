@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub struct Control {
     done: AtomicUsize,
     cancelled: AtomicBool,
-    /// The batch fails with [`crate::Error::Memory`] when its indicators need more.
+    /// A batch whose indicators need more runs in groups of strategies, one
+    /// group after the other. Only one strategy that needs more than the limit
+    /// alone gives [`crate::Error::Memory`].
     pub max_indicator_bytes: usize,
 }
 

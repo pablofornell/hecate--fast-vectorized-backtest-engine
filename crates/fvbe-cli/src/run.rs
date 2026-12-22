@@ -11,7 +11,8 @@ fvbe run --data file.csv --strategies file.json [--top 20] [--sort net_profit] [
 
 Runs all strategies and prints the best ones. --sort is one of: net_profit, max_drawdown,
 max_drawdown_pct, sharpe, profit_factor, win_rate, trades. Best first (the drawdowns:
-smallest first). A strategy without a value (None) comes last.
+smallest first). A strategy without a value (None) comes last, except for profit_factor:
+trades without a loss are infinite and come first.
 --config is JSON with any of: initial_capital, trade_value, fee_bps, slippage_bps.
 ";
 

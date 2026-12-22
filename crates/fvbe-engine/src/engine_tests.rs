@@ -662,6 +662,43 @@ fn groups_of_strategies_give_the_same_results() {
 }
 
 #[test]
+fn cash_limits_keep_the_metrics_finite() {
+    let c = wave(300);
+    let run = |initial_capital, trade_value| {
+        let config = Config {
+            initial_capital,
+            trade_value,
+            ..Config::default()
+        };
+        run_batch(&c, &many(), &config, &Control::default())
+    };
+    let (low, high) = (1e-6, 1e15);
+    for (capital, trade) in [(low, low), (low, high), (high, low), (high, high)] {
+        let metrics = run(capital, trade).expect("the limits are valid");
+        assert!(metrics.iter().any(|m| m.trades > 0));
+        for m in metrics {
+            assert!(m.net_profit.is_finite() && m.max_drawdown.is_finite());
+            assert!(m.max_drawdown_pct.is_finite());
+            let optional = [m.sharpe, m.profit_factor, m.win_rate];
+            assert!(optional.into_iter().flatten().all(f64::is_finite));
+        }
+    }
+    for bad in [
+        0.0,
+        -1.0,
+        1e-320,
+        9e-7,
+        1.1e15,
+        1e308,
+        f64::INFINITY,
+        f64::NAN,
+    ] {
+        assert!(matches!(run(bad, 1_000.0), Err(Error::Config(_))), "{bad}");
+        assert!(matches!(run(1_000.0, bad), Err(Error::Config(_))), "{bad}");
+    }
+}
+
+#[test]
 fn invalid_input() {
     let c = wave(10);
     let bad_config = Config {

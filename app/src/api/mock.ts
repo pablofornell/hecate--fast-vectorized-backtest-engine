@@ -197,9 +197,9 @@ async function saveStrategies({ path, ids }: Args<'save_strategies'>): Promise<R
 }
 
 function validate(c: Config) {
-  const positive = (v: number) => Number.isFinite(v) && v > 0;
+  const cash = (v: number) => v >= 1e-6 && v <= 1e15;
   const cost = (v: number) => v >= 0 && v <= 1000;
-  if (!positive(c.initial_capital) || !positive(c.trade_value)) throw 'invalid configuration: the capital and the trade value must be more than 0';
+  if (!cash(c.initial_capital) || !cash(c.trade_value)) throw 'invalid configuration: the capital and the trade value must be from 0.000001 to 1e15';
   if (!cost(c.fee_bps) || !cost(c.slippage_bps)) throw 'invalid configuration: the fee and the slippage must be from 0 to 1000 bps';
 }
 

@@ -105,7 +105,7 @@ cargo build --release -p fvbe-cli
 
 Use `fvbe <command> --help` to see all options. `run --config file.json` sets the costs and the
 account. The JSON can have any of `initial_capital`, `trade_value`, `fee_bps` and `slippage_bps`.
-The defaults are 10,000, 10,000, 5 and 2.
+The defaults are 10,000, 10,000, 5 and 2. The two cash values must be from 0.000001 to 1e15.
 
 **CSV input:**
 - The columns are `time,open,high,low,close` and an optional `volume`.
