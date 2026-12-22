@@ -1,0 +1,6 @@
+.dccs/
+target
+node_modules
+dist
+*.local
+/data

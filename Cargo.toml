@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/fvbe-engine", "crates/fvbe-reference", "crates/fvbe-cli"]
+# The app has its own workspace: it needs the Tauri system libraries.
+exclude = ["app/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+fvbe-engine = { path = "crates/fvbe-engine" }
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+# The proof tests run many simulations: optimize them, but keep the overflow checks.
+[profile.test]
+opt-level = 2
+debug = "line-tables-only"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
