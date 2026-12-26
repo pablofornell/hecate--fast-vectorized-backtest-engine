@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>FVBE</title>
+  <!-- Simple version of app-icon.svg, with thick lines. Source of the icons of 32 px and less. -->
+  <defs><clipPath id="c"><rect x="16" y="16" width="992" height="992" rx="226"/></clipPath></defs>
+  <g clip-path="url(#c)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <rect width="1024" height="1024" fill="#030304"/>
+  <path d="M-30 650L47 653L125 670L202 663L280 678L357 656L435 699L512 701L589 717L667 761L744 767L822 780L899 807L977 812L1054 831" stroke="#6a1fb8" stroke-width="44"/>
+  <path d="M-30 650L47 669L125 654L202 658L280 719L357 709L435 690L512 720L589 678L667 656L744 641L822 597L899 629L977 649L1054 681" stroke="#8a2be0" stroke-width="44"/>
+  <path d="M-30 650L47 621L125 612L202 610L280 602L357 576L435 587L512 587L589 632L667 604L744 654L822 642L899 610L977 584L1054 588" stroke="#b06cf5" stroke-width="44"/>
+  <path d="M-30 650L47 643L125 597L202 534L280 491L357 492L435 460L512 417L589 459L667 364L744 275L822 258L899 248L977 185L1054 170" stroke="#2bff4a" stroke-width="96"/>
+  </g>
+</svg>

@@ -27,8 +27,8 @@ The unit tests of the copied pure modules came with them (`*.test.ts`).
 - `components/VirtualTable.tsx`: `onHeaderClick` (sort in the backend), `Cell.node` and `Cell.tip`,
   `Column.tip`, `onRowActivate` (double click and Enter), `onRowContext`, `reveal`, `empty`, `id`, `label`.
 - `components/Icons.tsx`: two more icons, `chevron-up` and `chevron-left`.
-- `LogoMark` and `assets/logo-mark.svg`: the FVBE mark (fast rewind and a candle), not the Nautilus shell.
-  The desktop icons come from `src-tauri/icons/app-icon.svg`.
+- `LogoMark` and `assets/logo-mark.svg`: the FVBE mark (equity curves and the best one), not the Nautilus shell.
+  The desktop icons come from `src-tauri/icons/app-icon.svg` (`app-icon-small.svg` up to 32 px).
 - The copied tests run in Node, not jsdom; `app/tests/setup.ts` gives the component modules a stub
   window for the delegated events of the compiled JSX.
 

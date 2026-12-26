@@ -1,7 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="64" height="64">
   <title>FVBE</title>
-  <!-- Violet: fast rewind, back into the history. Green: the candle where the test starts to trade. -->
-  <path d="M20 14L7 32L20 50M37 14L24 32L37 50" fill="none" stroke="#8a2be0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M54 7V57" stroke="#00ff00" stroke-width="4" stroke-linecap="round"/>
-  <rect x="47" y="17" width="14" height="30" rx="3.5" fill="#00ff00"/>
+  <!-- Violet: the equity curves of the strategies. Green: the best one. -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M70 620L133 622L196 638L259 631L323 645L386 626L449 664L512 666L575 680L638 720L701 725L765 736L828 760L891 765L954 782" stroke="#8a2be0" stroke-opacity="0.55" stroke-width="56"/>
+    <path d="M70 620L133 637L196 624L259 627L323 681L386 673L449 656L512 683L575 645L638 625L701 612L765 573L828 601L891 619L954 648" stroke="#8a2be0" stroke-opacity="0.75" stroke-width="56"/>
+    <path d="M70 620L133 594L196 586L259 584L323 577L386 554L449 563L512 564L575 604L638 579L701 623L765 613L828 584L891 561L954 564" stroke="#8a2be0" stroke-opacity="1" stroke-width="56"/>
+    <path d="M70 620L133 614L196 572L259 516L323 477L386 479L449 450L512 411L575 449L638 364L701 284L765 269L828 260L891 203L954 190" stroke="#00ff00" stroke-width="104"/>
+  </g>
 </svg>

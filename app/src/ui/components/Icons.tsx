@@ -92,9 +92,9 @@ export const ICON_PATHS: Record<IconKind, readonly string[]> = {
 export const ICON_KINDS = Object.keys(ICON_PATHS) as IconKind[];
 
 /**
- * The app logo: a fast rewind sign and a candle (go back into the history, then trade). The shapes are
- * the same as in `assets/logo-mark.svg`. The colors come from the tokens `--accent` (rewind) and
- * `--brand-2` (candle), so the mark follows the theme.
+ * The app logo: the equity curves of many strategies, and the best one above them. The path data is the
+ * same as in `assets/logo-mark.svg`. The colors come from the tokens `--accent` (the strategies) and
+ * `--brand-2` (the best one), so the mark follows the theme.
  */
 export function LogoMark(props: { size?: number }) {
   const size = () => props.size ?? 20;
@@ -102,16 +102,19 @@ export function LogoMark(props: { size?: number }) {
     <svg
       width={size()}
       height={size()}
-      viewBox="0 0 64 64"
+      viewBox="0 0 1024 1024"
       fill="none"
       stroke-linecap="round"
       stroke-linejoin="round"
       class="shrink-0"
       aria-hidden="true"
     >
-      <path d="M20 14L7 32L20 50M37 14L24 32L37 50" stroke-width="8" class="stroke-accent" />
-      <path d="M54 7V57" stroke-width="4" class="stroke-brand-2" />
-      <rect x="47" y="17" width="14" height="30" rx="3.5" class="fill-brand-2" />
+      <g stroke-width="56" class="stroke-accent">
+        <path d="M70 620L133 622L196 638L259 631L323 645L386 626L449 664L512 666L575 680L638 720L701 725L765 736L828 760L891 765L954 782" stroke-opacity="0.55" />
+        <path d="M70 620L133 637L196 624L259 627L323 681L386 673L449 656L512 683L575 645L638 625L701 612L765 573L828 601L891 619L954 648" stroke-opacity="0.75" />
+        <path d="M70 620L133 594L196 586L259 584L323 577L386 554L449 563L512 564L575 604L638 579L701 623L765 613L828 584L891 561L954 564" />
+      </g>
+      <path d="M70 620L133 614L196 572L259 516L323 477L386 479L449 450L512 411L575 449L638 364L701 284L765 269L828 260L891 203L954 190" stroke-width="104" class="stroke-brand-2" />
     </svg>
   );
 }
