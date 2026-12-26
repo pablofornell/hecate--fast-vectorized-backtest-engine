@@ -9,8 +9,6 @@ FVBE tests thousands of trading strategies on OHLCV candles in a few seconds. It
 
 Strategies are data (JSON), not code, so a program (for example a genetic algorithm) can make them.
 
-![Results in the desktop app](docs/screenshots/app/05-results.png)
-
 ## What it does
 
 - **Trading model:**
@@ -85,7 +83,6 @@ Correctness was proved before speed was measured.
 | `docs/SPEC.md` | The trading rules and formulas: the contract of both backtesters |
 | `docs/APP-API.md` | The contract between the app backend and the frontend |
 | `docs/BENCHMARK.md` | Measured speed |
-| `docs/screenshots/` | Screenshots: `app/` from the real app, the others from the browser preview |
 
 ## Requirements
 
