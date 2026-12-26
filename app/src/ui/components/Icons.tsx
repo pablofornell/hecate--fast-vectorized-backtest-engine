@@ -92,30 +92,26 @@ export const ICON_PATHS: Record<IconKind, readonly string[]> = {
 export const ICON_KINDS = Object.keys(ICON_PATHS) as IconKind[];
 
 /**
- * The app logo: a nautilus shell that turns into a rising price line. The path data is the same
- * as in `assets/logo-mark.svg`. The colors come from the tokens `--accent` (shell) and `--brand-2`
- * (line), so the mark follows the theme.
+ * The app logo: a fast rewind sign and a candle (go back into the history, then trade). The shapes are
+ * the same as in `assets/logo-mark.svg`. The colors come from the tokens `--accent` (rewind) and
+ * `--brand-2` (candle), so the mark follows the theme.
  */
 export function LogoMark(props: { size?: number }) {
   const size = () => props.size ?? 20;
   return (
     <svg
       width={size()}
-      height={Math.floor((size() * 7) / 10)}
-      viewBox="3 10 60 42"
+      height={size()}
+      viewBox="0 0 64 64"
       fill="none"
-      stroke-width="6.4"
       stroke-linecap="round"
       stroke-linejoin="round"
       class="shrink-0"
       aria-hidden="true"
     >
-      <path
-        d="M17.29 36.5A5.2 5.2 0 0 0 24.39 34.6A6.93 6.93 0 0 0 21.85 25.13A9.18 9.18 0 0 0 9.31 28.49A12.13 12.13 0 0 0 13.75 45.06A15.94 15.94 0 0 0 35.52 39.22"
-        class="stroke-accent"
-      />
-      <path d="M35.52 39.22L41.53 28.82L49.39 32.52L56.32 16.8" class="stroke-brand-2" />
-      <circle cx="56.32" cy="16.8" r="4.99" class="fill-brand-2" stroke="none" />
+      <path d="M20 14L7 32L20 50M37 14L24 32L37 50" stroke-width="8" class="stroke-accent" />
+      <path d="M54 7V57" stroke-width="4" class="stroke-brand-2" />
+      <rect x="47" y="17" width="14" height="30" rx="3.5" class="fill-brand-2" />
     </svg>
   );
 }
