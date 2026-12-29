@@ -4,7 +4,7 @@
 > any engine change that affects it. The general method (validation, fitness, null runs) is in the skill
 > `trading-strategy-evolution`.
 
-Hecate (`hecate--fast-vectorized-backtest-engine`, Rust crate `fvbe-engine`) is the backtester for
+Hecate (`fast-vectorized-backtest-engine`, Rust crate `fvbe-engine`) is the backtester for
 the search. [SPEC.md](SPEC.md) is the contract; if it differs from this file, SPEC wins. The genetic
 engine is a separate crate that depends on `fvbe-engine`. Do not put search code in the backtester.
 
