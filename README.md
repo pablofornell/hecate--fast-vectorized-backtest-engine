@@ -7,7 +7,8 @@ FVBE tests thousands of trading strategies on OHLCV candles in a few seconds. It
 - **The desktop app** (`app/`): a Tauri 2 app to load data, generate strategies, run them, and
   then sort, filter and open the results.
 
-Strategies are data (JSON), not code, so a program (for example a genetic algorithm) can make them.
+Strategies are data (JSON), not code, so a program can make them. To connect a search engine (for example
+a genetic algorithm), start with [docs/INTEGRATION.md](docs/INTEGRATION.md).
 
 ## What it does
 
@@ -81,6 +82,7 @@ Correctness was proved before speed was measured.
 | `app/src-tauri` | The Tauri backend: 13 commands around the engine |
 | `app/src` | The SolidJS frontend, built on the Helios components (see `app/src/ui/SOURCE.md`) |
 | `docs/SPEC.md` | The trading rules and formulas: the contract of both backtesters |
+| `docs/INTEGRATION.md` | How to connect a program that makes strategies, with a complete example |
 | `docs/APP-API.md` | The contract between the app backend and the frontend |
 | `docs/BENCHMARK.md` | Measured speed |
 
@@ -152,6 +154,10 @@ let last = run_batch_details(&candles, &strategies, &windows, &config, &control,
 })?;
 # Ok::<(), fvbe_engine::Error>(())
 ```
+
+A complete search loop is in
+[`search_loop.rs`](crates/fvbe-engine/examples/search_loop.rs). Run it with
+`cargo run --release -p fvbe-engine --example search_loop`.
 
 A strategy in JSON:
 
@@ -228,9 +234,9 @@ The last full check passed with these results:
 
 | Part | Tests |
 |---|---|
-| Engine | 85 |
+| Engine | 87 |
 | Command-line tool | 28 |
-| Reference backtester and proof tests | 18 unit, 15 equivalence, 10 look-ahead, 39 scenario, 8 window and 15 cost tests |
+| Reference backtester and proof tests | 18 unit, 15 equivalence, 10 look-ahead, 39 scenario, 9 window and 15 cost tests |
 | App backend | 30, and 2 ignored timing tests |
 | Frontend | 271 |
 
@@ -247,4 +253,4 @@ Clippy and rustfmt gave no warnings.
   infinity.
 - The synthetic data is a hard test: its volatility regimes and its wide price range give extreme
   results for some strategies.
-- Not included: genetic algorithm, GPU, live trading.
+- Not included: a search engine (see [docs/INTEGRATION.md](docs/INTEGRATION.md)), GPU, live trading.
